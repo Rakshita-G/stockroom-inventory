@@ -38,3 +38,14 @@ StockRoom is an inventory management application.
 
 Week 1 - Initial project setup in progress.
 
+## Running the backend starter
+
+From the repository root, run:
+
+```powershell
+cd server
+npm.cmd install
+npm.cmd run dev
+```
+
+Then open http://localhost:4000/api/health. The starter endpoint returns `{"status":"ok"}`.
