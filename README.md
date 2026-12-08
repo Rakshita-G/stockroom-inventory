@@ -1,44 +1,31 @@
-\# StockRoom Inventory
 
-
+# StockRoom Inventory
 
 StockRoom is an inventory management application.
 
+## Technology Stack
 
+- Frontend: React 18 and TypeScript
+- Backend: Node.js 22, Express.js and TypeScript
+- Database: PostgreSQL 16
+- Cache: Redis 7
+- Infrastructure: Docker Compose
 
-\## Technology Stack
+## Project Structure
 
+- `client/` - Frontend application
+- `server/` - Backend application
+- `compose.yaml` - PostgreSQL and Redis configuration
+- `README.md` - Project documentation
 
+## Prerequisites
 
-\- Frontend: React 18 and TypeScript
+- Node.js 22
+- npm
+- Git
+- Docker Desktop
 
-\- Backend: Node.js 22 and TypeScript
-
-\- Database: PostgreSQL
-
-\- Cache: Redis
-
-\- Infrastructure: Docker Compose
-
-
-
-\## Project Structure
-
-
-
-\- client/ - Frontend application
-
-\- server/ - Backend application
-
-
-
-\## Project Status
-
-
-
-Week 1 - Initial project setup in progress.
-
-## Running the backend starter
+## Running the Backend
 
 From the repository root, run:
 
@@ -48,4 +35,79 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Then open http://localhost:4000/api/health. The starter endpoint returns `{"status":"ok"}`.
+Open http://localhost:4000/api/health.
+
+Expected response:
+
+```json
+{"status":"ok"}
+```
+
+## Running the Frontend
+
+Open a separate terminal from the repository root:
+
+```powershell
+cd client
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 or the URL displayed in the terminal.
+
+## Running PostgreSQL and Redis
+
+Start Docker Desktop and run the following commands from the repository root:
+
+```powershell
+docker compose up -d
+docker compose ps
+```
+
+### Verify PostgreSQL
+
+```powershell
+docker compose exec postgres pg_isready -U stockroom -d stockroom_db
+```
+
+Expected output: accepting connections.
+
+### Verify Redis
+
+```powershell
+docker compose exec redis redis-cli ping
+```
+
+Expected output: PONG.
+
+## Service Ports
+
+| Service | Port |
+|---------|------|
+| Frontend | 5173 (default) |
+| Backend | 4000 |
+| PostgreSQL | 5432 |
+| Redis | 6379 |
+
+## Build Verification
+
+Run `npm run build` separately inside the client and server directories.
+
+## Stop Docker Containers
+
+```powershell
+docker compose down
+```
+
+## Project Status
+
+Week 1 - Initial project setup.
+
+- [x] GitHub repository setup
+- [x] Node.js 22 and TypeScript skeleton
+- [x] React 18 and TypeScript skeleton
+- [x] Docker Compose configuration
+- [x] PostgreSQL connection verification
+- [x] Redis connection verification
+- [x] Frontend build verification
+- [x] Backend build verification
