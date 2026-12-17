@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id           String        @id @default(uuid())
+  name         String
+  sites        Site[]
+  locations    Location[]
+  staffRoles   StaffRole[]
+  itemVariants ItemVariant[]
+
+  @@map("companies")
+}
+
+model Site {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  name      String
+  code      String
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  locations Location[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@map("sites")
+}
+
+model Location {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  siteId    String @map("site_id")
+  name      String
+  code      String
+
+  company Company @relation(fields: [companyId], references: [id])
+  site    Site    @relation(fields: [companyId, siteId], references: [companyId, id])
+
+  @@unique([companyId, siteId, code])
+  @@map("locations")
+}
+
+model StaffRole {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  name      String
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, name])
+  @@map("staff_roles")
+}
+
+model ItemVariant {
+  id        String  @id @default(uuid())
+  companyId String  @map("company_id")
+  code      String
+  name      String
+  category  String?
+  brand     String?
+  baseUnit  String  @map("base_unit")
+  hsnCode   String? @map("hsn_code")
+  isActive  Boolean @default(true) @map("is_active")
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, code])
+  @@map("item_variants")
+}

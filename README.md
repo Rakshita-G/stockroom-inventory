@@ -111,3 +111,92 @@ Week 1 - Initial project setup.
 - [x] Redis connection verification
 - [x] Frontend build verification
 - [x] Backend build verification
+
+## Week 2 - Prisma Database Schema
+
+### Database Models
+
+- Company - Company information
+- Site - Company-specific sites
+- Location - Storage locations within sites
+- StaffRole - Company-specific staff roles
+- ItemVariant - Company-specific inventory items
+
+### Prisma Setup
+
+Start Docker Desktop and run from the repository root:
+
+```powershell
+docker compose up -d
+cd server
+npm ci
+```
+
+Copy the environment template:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Update DATABASE_URL in .env with the local database
+credentials. Do not overwrite an existing configured .env.
+
+### Apply Database Migrations
+
+```powershell
+npm run prisma:deploy
+```
+
+### Generate Prisma Client
+
+```powershell
+npm run prisma:generate
+```
+
+### Check Migration Status
+
+```powershell
+npm run prisma:status
+```
+
+### Verify Database Tables
+
+```powershell
+docker compose exec postgres psql -U stockroom -d stockroom_db -c "\dt"
+```
+
+### Company-Level Item Code Uniqueness
+
+Item variants use a composite unique constraint:
+
+    @@unique([companyId, code])
+
+- Duplicate item codes within one company are rejected.
+- Identical item codes across different companies are allowed.
+
+### Acceptance Testing
+
+- [x] Companies table created
+- [x] Sites table created
+- [x] Locations table created
+- [x] Staff roles table created
+- [x] Item variants table created
+- [x] Same-company duplicate item code rejected
+- [x] Different-company identical item code accepted
+- [x] Temporary test data rolled back
+- [x] TypeScript build passed
+
+### Known Security Issues
+
+Prisma 6.19.3 currently reports four high-severity
+dependency vulnerabilities involving deepmerge-ts
+and effect.
+
+The suggested fix requires a major Prisma upgrade.
+Compatibility testing and mentor review are pending.
+
+### Data Protection
+
+Environment credentials, generated Prisma files,
+confidential client spreadsheets and import reports
+must not be committed to GitHub.
