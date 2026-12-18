@@ -1,0 +1,92 @@
+
+import { generateImportReport } from "./importReport.service.js";
+import { importItem } from "./itemImport.service.js";
+import { prisma } from "../config/prisma.js";
+import { generateItemCode } from "./itemCode.service.js";
+
+export async function importExcelItems(
+  companyId: string,
+  sourceId: string,
+  filePath: string
+) {
+  const company = await prisma.company.findUnique({
+    where: { id: companyId }
+  });
+
+  if (!company) {
+    throw new Error("Company not found");
+  }
+
+  const dryRun = await generateImportReport(filePath);
+  const report = [];
+
+  for (const row of dryRun.report) {
+    const itemCode = generateItemCode(
+      sourceId,
+      row.rowNumber
+    );
+
+    const reasons = [...row.errors, ...row.warnings];
+
+    if (
+      row.status === "SKIP_CANDIDATE" ||
+      row.status === "REQUIRES_REVIEW"
+    ) {
+      report.push({
+        ...row,
+        itemCode,
+        status: "SKIPPED",
+        reasons,
+        openingStockStatus: "NOT_IMPORTED"
+      });
+
+      continue;
+    }
+
+    const item = row.normalized;
+
+    await importItem({
+      companyId,
+      code: itemCode,
+      name: String(item.itemName),
+      baseUnit: String(item.unit),
+      category: String(item.category),
+      brand: String(item.brand),
+      hsnCode: String(item.hsnCode)
+    });
+
+    report.push({
+      ...row,
+      itemCode,
+      status: row.corrections.length > 0
+        ? "CORRECTED"
+        : "LOADED",
+      reasons: [],
+      openingStockStatus: "PENDING"
+    });
+  }
+
+  return {
+    mode: "ITEM_MASTER_ONLY",
+
+    summary: {
+      totalRows: report.length,
+
+      loaded: report.filter(
+        row => row.status === "LOADED"
+      ).length,
+
+      corrected: report.filter(
+        row => row.status === "CORRECTED"
+      ).length,
+
+      skipped: report.filter(
+        row => row.status === "SKIPPED"
+      ).length
+    },
+
+    duplicateSummary: dryRun.duplicateSummary,
+
+    report
+  };
+}
