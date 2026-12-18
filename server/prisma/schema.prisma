@@ -1,0 +1,96 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id              String           @id @default(uuid())
+  name            String
+  sites           Site[]
+  locations       Location[]
+  staffRoles      StaffRole[]
+  itemVariants    ItemVariant[]
+  unitConversions UnitConversion[]
+
+  @@map("companies")
+}
+
+model Site {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  name      String
+  code      String
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  locations Location[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@map("sites")
+}
+
+model Location {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  siteId    String @map("site_id")
+  name      String
+  code      String
+
+  company Company @relation(fields: [companyId], references: [id])
+  site    Site    @relation(fields: [companyId, siteId], references: [companyId, id])
+
+  @@unique([companyId, siteId, code])
+  @@map("locations")
+}
+
+model StaffRole {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  name      String
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, name])
+  @@map("staff_roles")
+}
+
+model ItemVariant {
+  id        String  @id @default(uuid())
+  companyId String  @map("company_id")
+  code      String
+  name      String
+  category  String?
+  brand     String?
+  baseUnit  String  @map("base_unit")
+  hsnCode   String? @map("hsn_code")
+  isActive  Boolean @default(true) @map("is_active")
+
+  company         Company          @relation(fields: [companyId], references: [id])
+  unitConversions UnitConversion[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@map("item_variants")
+}
+
+model UnitConversion {
+  id            String   @id @default(uuid())
+  companyId     String   @map("company_id")
+  itemVariantId String   @map("item_variant_id")
+  fromUnit      String   @map("from_unit")
+  toUnit        String   @map("to_unit")
+  factor        Decimal  @db.Decimal(24, 12)
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  isActive      Boolean  @default(true) @map("is_active")
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+
+  @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
+  @@map("unit_conversions")
+}
