@@ -1,6 +1,9 @@
 
 import { generateImportReport } from "./importReport.service.js";
-import { importItem } from "./itemImport.service.js";
+import {
+  importItem,
+  ItemImportConflictError
+} from "./itemImport.service.js";
 import { prisma } from "../config/prisma.js";
 import { generateItemCode } from "./itemCode.service.js";
 
@@ -45,25 +48,42 @@ export async function importExcelItems(
 
     const item = row.normalized;
 
-    await importItem({
-      companyId,
-      code: itemCode,
-      name: String(item.itemName),
-      baseUnit: String(item.unit),
-      category: String(item.category),
-      brand: String(item.brand),
-      hsnCode: String(item.hsnCode)
-    });
+    try {
+      await importItem({
+        companyId,
+        code: itemCode,
+        name: String(item.itemName),
+        baseUnit: String(item.unit),
+        category: String(item.category),
+        brand: String(item.brand),
+        hsnCode: String(item.hsnCode)
+      });
 
-    report.push({
-      ...row,
-      itemCode,
-      status: row.corrections.length > 0
-        ? "CORRECTED"
-        : "LOADED",
-      reasons: [],
-      openingStockStatus: "PENDING"
-    });
+      report.push({
+        ...row,
+        itemCode,
+        status: row.corrections.length > 0
+          ? "CORRECTED"
+          : "LOADED",
+        reasons: [],
+        openingStockStatus: "PENDING"
+      });
+
+    } catch (error) {
+      if (!(error instanceof ItemImportConflictError)) {
+        throw error;
+      }
+
+      report.push({
+        ...row,
+        itemCode,
+        status: "SKIPPED",
+        reasons: [
+          `Database import conflict: ${error.message}`
+        ],
+        openingStockStatus: "NOT_IMPORTED"
+      });
+    }
   }
 
   return {

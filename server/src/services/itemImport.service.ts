@@ -1,5 +1,10 @@
 import { prisma } from "../config/prisma.js";
-
+export class ItemImportConflictError extends Error {
+  constructor(code: string) {
+    super(`Conflicting item details for code: ${code}`);
+    this.name = "ItemImportConflictError";
+  }
+}
 interface ImportItem {
   companyId: string;
   code: string;
@@ -38,9 +43,7 @@ export async function importItem(item: ImportItem) {
       record.brand !== (item.brand ?? null) ||
       record.hsnCode !== (item.hsnCode ?? null)
     ) {
-      throw new Error(
-        `Conflicting item details for code: ${item.code}`
-      );
+     throw new ItemImportConflictError(item.code);
     }
 
     return record;
