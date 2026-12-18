@@ -9,12 +9,13 @@ datasource db {
 }
 
 model Company {
-  id           String        @id @default(uuid())
-  name         String
-  sites        Site[]
-  locations    Location[]
-  staffRoles   StaffRole[]
-  itemVariants ItemVariant[]
+  id              String           @id @default(uuid())
+  name            String
+  sites           Site[]
+  locations       Location[]
+  staffRoles      StaffRole[]
+  itemVariants    ItemVariant[]
+  unitConversions UnitConversion[]
 
   @@map("companies")
 }
@@ -69,8 +70,27 @@ model ItemVariant {
   hsnCode   String? @map("hsn_code")
   isActive  Boolean @default(true) @map("is_active")
 
-  company Company @relation(fields: [companyId], references: [id])
+  company         Company          @relation(fields: [companyId], references: [id])
+  unitConversions UnitConversion[]
 
   @@unique([companyId, code])
+  @@unique([companyId, id])
   @@map("item_variants")
+}
+
+model UnitConversion {
+  id            String   @id @default(uuid())
+  companyId     String   @map("company_id")
+  itemVariantId String   @map("item_variant_id")
+  fromUnit      String   @map("from_unit")
+  toUnit        String   @map("to_unit")
+  factor        Decimal  @db.Decimal(24, 12)
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  isActive      Boolean  @default(true) @map("is_active")
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+
+  @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
+  @@map("unit_conversions")
 }
