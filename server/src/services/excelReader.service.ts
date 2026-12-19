@@ -1,13 +1,13 @@
 
 import { readSheet } from "read-excel-file/node";
-import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 
-export async function readExcelFile(filePath: string) {
-  if (!existsSync(filePath)) {
-    throw new Error("Excel file not found");
-  }
+export async function readExcelFile(input: string | Buffer) {
+  const fileContent = typeof input === "string"
+    ? await readFile(input)
+    : input;
 
-  const rows = await readSheet(filePath);
+  const rows = await readSheet(fileContent);
 
   if (rows.length === 0) {
     throw new Error("Excel file is empty");
@@ -22,6 +22,6 @@ export async function readExcelFile(filePath: string) {
   return {
     headers,
     totalRows: dataRows.length,
-    rows: dataRows,
+    rows: dataRows
   };
 }

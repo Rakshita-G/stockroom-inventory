@@ -1,7 +1,7 @@
 
 import { readExcelFile } from "./excelReader.service.js";
 
-export async function mapExcelColumns(filePath: string) {
+export async function mapExcelColumns(filePath: string | Buffer) {
   const { headers, rows } = await readExcelFile(filePath);
 
   const requiredHeaders = [

@@ -1,36 +1,60 @@
-import { mapExcelColumns } from "./columnMapper.service.js";
+
 import { normalizeRow } from "./dataNormalizer.service.js";
 
-type MappedRow =
-  Awaited<ReturnType<typeof mapExcelColumns>>[number];
+type MappedRow = Parameters<typeof normalizeRow>[0];
 
-// Provisional recognized units from the client documents.
-// No additional unit aliases are automatically corrected.
-const knownUnits = new Set([
-  "NOS", "PCS", "BAG", "KG", "MT",
-  "MTR", "RMT", "FT", "BOX", "SQFT", "LTR"
+// PROVISIONAL: Awaiting client confirmation.
+// Do not automatically apply these category mappings.
+const provisionalCategoryMappings: Record<string, string> = {
+  CEM: "CEMENT",
+  CEMENT: "CEMENT",
+  ELE: "ELECTRICAL",
+  ELECTRICAL: "ELECTRICAL",
+  FIT: "FITTINGS",
+  FITTINGS: "FITTINGS",
+  HAR: "HARDWARE",
+  HW: "HARDWARE",
+  HARDWARE: "HARDWARE",
+  PAI: "PAINT",
+  PAINT: "PAINT",
+  PIP: "PIPES",
+  PIPES: "PIPES",
+  SAN: "SANITARY",
+  SANITARY: "SANITARY",
+  STE: "STEEL",
+  STEEL: "STEEL",
+  TIL: "TILES",
+  TILE: "TILES",
+  TILES: "TILES"
+};
+
+// PROVISIONAL: Awaiting client confirmation.
+// SQFT is excluded as a primary unit.
+const provisionalPrimaryUnits = new Set([
+  "BAG", "BOX", "COIL", "KG", "LTR",
+  "MT", "MTR", "NOS", "PCS", "PKT",
+  "RMT", "TIN"
 ]);
 
-// Provisional categories, pending the client's full list.
-const knownCategories = new Set([
-  "CEMENT", "STEEL", "PIPES", "TILES", "PAINT"
-]);
+// Populate only after explicit client confirmation.
+const confirmedCategories = new Set<string>();
+const confirmedPrimaryUnits = new Set<string>();
 
-export function validateRow(row: MappedRow) {
+function isMissing(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    value === 0 ||
+    (typeof value === "string" &&
+      (value.trim() === "" || value.trim() === "0"))
+  );
+}
+
+export function validateRow(input: MappedRow) {
+  const { normalized: row } = normalizeRow(input);
+
   const errors: string[] = [];
   const warnings: string[] = [];
-
-  const { normalized } = normalizeRow(row);
-
-  function isMissing(value: unknown): boolean {
-    return (
-      value === null ||
-      value === undefined ||
-      value === 0 ||
-      (typeof value === "string" &&
-        (value.trim() === "" || value.trim() === "0"))
-    );
-  }
 
   function addError(
     field: string,
@@ -38,56 +62,83 @@ export function validateRow(row: MappedRow) {
     reason: string
   ) {
     errors.push(
-      `${field}: ${reason}; original value: ${JSON.stringify(value)}`
+      `${field}: ${reason}. Original value: ${JSON.stringify(value)}`
     );
   }
 
   if (
-    typeof row.itemName !== "string" ||
-    isMissing(row.itemName)
+    isMissing(row.itemName) ||
+    typeof row.itemName !== "string"
   ) {
     addError(
       "ITEM_NAME",
-      row.itemName,
+      input.itemName,
       "Missing or invalid item name"
     );
   }
 
-  if (
-    typeof normalized.unit !== "string" ||
-    !knownUnits.has(normalized.unit)
-  ) {
-    addError(
-      "UOM",
-      row.unit,
-      "Missing or unconfirmed unit"
-    );
-  }
-
   const requiredFields = {
-    GRP: row.category,
-    BRAND: row.brand,
-    HSN: row.hsnCode,
-    SUPP: row.supplier
+    GRP: input.category,
+    BRAND: input.brand,
+    HSN: input.hsnCode,
+    SUPP: input.supplier
   };
 
   for (const [field, value] of Object.entries(requiredFields)) {
     if (isMissing(value)) {
-      addError(field, value, "Missing or zero field");
+      addError(field, value, "Required value missing");
     }
   }
 
-  if (
-    !isMissing(row.category) &&
-    (
-      typeof row.category !== "string" ||
-      !knownCategories.has(row.category)
-    )
-  ) {
+  const category = String(row.category ?? "").toUpperCase();
+
+  if (!isMissing(row.category)) {
+    if (!confirmedCategories.has(String(row.category))) {
+      const proposed =
+        Object.prototype.hasOwnProperty.call(
+          provisionalCategoryMappings,
+          category
+        )
+          ? provisionalCategoryMappings[category]
+          : undefined;
+
+      addError(
+        "GRP",
+        input.category,
+        proposed
+          ? `Provisional category ${proposed} awaiting client confirmation`
+          : "Unknown category requires client confirmation"
+      );
+    }
+  }
+
+  const unit = String(row.unit ?? "");
+
+  if (isMissing(row.unit)) {
+    addError("UOM", input.unit, "Missing primary unit");
+  } else if (unit.toUpperCase() === "SQFT") {
     addError(
-      "GRP",
-      row.category,
-      "Category requires client confirmation"
+      "UOM",
+      input.unit,
+      "SQFT is not allowed as a primary unit"
+    );
+  } else if (!confirmedPrimaryUnits.has(unit)) {
+    addError(
+      "UOM",
+      input.unit,
+      provisionalPrimaryUnits.has(unit)
+        ? "Provisional primary unit awaiting client confirmation"
+        : "Unknown primary unit requires client confirmation"
+    );
+  }
+
+  const isTile = ["TIL", "TILE", "TILES"].includes(category);
+
+  if (isTile && unit !== "BOX") {
+    addError(
+      "UOM",
+      input.unit,
+      "Tiles must be stocked by BOX"
     );
   }
 
@@ -98,7 +149,7 @@ export function validateRow(row: MappedRow) {
   ) {
     addError(
       "RATE",
-      row.rate,
+      input.rate,
       "Missing, zero or invalid rate"
     );
   }
@@ -130,26 +181,24 @@ export function validateRow(row: MappedRow) {
     }
   }
 
-  // Hold conversions until the direction is confirmed.
+  // Do not guess conversion direction or factor.
   if (
     !isMissing(row.alternateUnit) ||
     row.conversionFactor !== null
   ) {
     addError(
       "ALT_UOM",
-      row.alternateUnit,
+      input.alternateUnit,
       "Conversion direction not confirmed"
     );
 
     addError(
       "CONV",
-      row.conversionFactor,
+      input.conversionFactor,
       "Conversion factor requires verification"
     );
   }
 
-  // Hold identified steel rows with unconfirmed yard stock.
-  const category = String(row.category ?? "").toUpperCase();
   const itemName = String(row.itemName ?? "").toUpperCase();
 
   const isSteel =

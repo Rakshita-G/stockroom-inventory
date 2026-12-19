@@ -4,7 +4,7 @@ import { normalizeRow } from "./dataNormalizer.service.js";
 import { detectDuplicates } from "./duplicateDetector.service.js";
 import { generateItemCode } from "./itemCode.service.js";
 
-export async function generateImportReport(filePath: string) {
+export async function generateImportReport(filePath: string | Buffer) {
   const rows = await mapExcelColumns(filePath);
 
   const duplicateGroups = detectDuplicates(rows);

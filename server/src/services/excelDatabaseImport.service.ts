@@ -1,4 +1,5 @@
-
+import { readFile } from "node:fs/promises";
+import { verifyImportSource } from "./importSource.service.js";
 import { generateImportReport } from "./importReport.service.js";
 import {
   importItem,
@@ -10,7 +11,7 @@ import { generateItemCode } from "./itemCode.service.js";
 export async function importExcelItems(
   companyId: string,
   sourceId: string,
-  filePath: string
+  filePath: string | Buffer
 ) {
   const company = await prisma.company.findUnique({
     where: { id: companyId }
@@ -20,7 +21,15 @@ export async function importExcelItems(
     throw new Error("Company not found");
   }
 
-  const dryRun = await generateImportReport(filePath);
+  const fileContent = await readFile(filePath);
+
+const dryRun = await generateImportReport(fileContent);
+
+await verifyImportSource(
+  companyId,
+  sourceId,
+  fileContent
+);
   const report = [];
 
   for (const row of dryRun.report) {
