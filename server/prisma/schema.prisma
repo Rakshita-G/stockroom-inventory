@@ -14,6 +14,7 @@ model Company {
   sites           Site[]
   locations       Location[]
   staffRoles      StaffRole[]
+  staff           Staff[]
   itemVariants    ItemVariant[]
   unitConversions UnitConversion[]
 
@@ -54,9 +55,26 @@ model StaffRole {
   name      String
 
   company Company @relation(fields: [companyId], references: [id])
+  staff   Staff[]
 
   @@unique([companyId, name])
+  @@unique([companyId, id])
   @@map("staff_roles")
+}
+
+model Staff {
+  id        String  @id @default(uuid())
+  companyId String  @map("company_id")
+  roleId    String  @map("role_id")
+  name      String
+  isActive  Boolean @default(true) @map("is_active")
+
+  company Company   @relation(fields: [companyId], references: [id])
+  role    StaffRole @relation(fields: [companyId, roleId], references: [companyId, id])
+
+  @@unique([companyId, id])
+  @@index([companyId, roleId])
+  @@map("staff")
 }
 
 model ItemVariant {
