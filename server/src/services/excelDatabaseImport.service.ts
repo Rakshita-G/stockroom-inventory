@@ -54,9 +54,14 @@ export async function importExcelItems(
         code: itemCode,
         name: String(item.itemName),
         baseUnit: String(item.unit),
-        category: String(item.category),
-        brand: String(item.brand),
-        hsnCode: String(item.hsnCode)
+        category: item.category == null
+  ? undefined : String(item.category),
+
+brand: item.brand == null
+  ? undefined : String(item.brand),
+
+hsnCode: item.hsnCode == null
+  ? undefined : String(item.hsnCode)
       });
 
       report.push({
