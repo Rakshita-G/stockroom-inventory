@@ -36,17 +36,39 @@ const provisionalPrimaryUnits = new Set([
   "RMT", "TIN"
 ]);
 
-// Populate only after explicit client confirmation.
-const confirmedCategories = new Set<string>();
-const confirmedPrimaryUnits = new Set<string>();
+// Existing canonical categories eligible under
+// the latest client instruction.
+// Category aliases remain provisional.
+const confirmedCategories = new Set<string>([
+  "CEMENT",
+  "ELECTRICAL",
+  "FITTINGS",
+  "HARDWARE",
+  "PAINT",
+  "PIPES",
+  "SANITARY",
+  "STEEL",
+  "TILES"
+]);
+
+// Conservative initial list of standard primary units.
+// Remaining primary units require confirmation.
+const confirmedPrimaryUnits = new Set<string>([
+  "BAG",
+  "BOX",
+  "KG",
+  "NOS"
+]);
 
 function isMissing(value: unknown): boolean {
   return (
     value === null ||
     value === undefined ||
     value === 0 ||
-    (typeof value === "string" &&
-      (value.trim() === "" || value.trim() === "0"))
+    (
+      typeof value === "string" &&
+      (value.trim() === "" || value.trim() === "0")
+    )
   );
 }
 
@@ -66,6 +88,7 @@ export function validateRow(input: MappedRow) {
     );
   }
 
+  // Validate item name.
   if (
     isMissing(row.itemName) ||
     typeof row.itemName !== "string"
@@ -77,6 +100,7 @@ export function validateRow(input: MappedRow) {
     );
   }
 
+  // Validate mandatory fields.
   const requiredFields = {
     GRP: input.category,
     BRAND: input.brand,
@@ -90,6 +114,7 @@ export function validateRow(input: MappedRow) {
     }
   }
 
+  // Validate category without guessing or mapping aliases.
   const category = String(row.category ?? "").toUpperCase();
 
   if (!isMissing(row.category)) {
@@ -112,10 +137,15 @@ export function validateRow(input: MappedRow) {
     }
   }
 
+  // Validate primary unit.
   const unit = String(row.unit ?? "");
 
   if (isMissing(row.unit)) {
-    addError("UOM", input.unit, "Missing primary unit");
+    addError(
+      "UOM",
+      input.unit,
+      "Missing primary unit"
+    );
   } else if (unit.toUpperCase() === "SQFT") {
     addError(
       "UOM",
@@ -132,6 +162,7 @@ export function validateRow(input: MappedRow) {
     );
   }
 
+  // Tiles must be stocked by BOX.
   const isTile = ["TIL", "TILE", "TILES"].includes(category);
 
   if (isTile && unit !== "BOX") {
@@ -142,6 +173,7 @@ export function validateRow(input: MappedRow) {
     );
   }
 
+  // Validate rate.
   if (
     typeof row.rate !== "number" ||
     !Number.isFinite(row.rate) ||
@@ -154,6 +186,7 @@ export function validateRow(input: MappedRow) {
     );
   }
 
+  // Validate stock quantities for all five sites.
   const quantities = {
     QTY_GP: row.quantityGP,
     QTY_SC: row.quantitySC,
@@ -199,6 +232,7 @@ export function validateRow(input: MappedRow) {
     );
   }
 
+  // Identify steel rows.
   const itemName = String(row.itemName ?? "").toUpperCase();
 
   const isSteel =
@@ -206,6 +240,7 @@ export function validateRow(input: MappedRow) {
     category === "STE" ||
     /\b(TMT|STEEL|FE500D|FE500|FE550)\b/.test(itemName);
 
+  // Hold steel yard quantities until unit markings are confirmed.
   if (isSteel) {
     const yardQuantities = {
       QTY_UK: row.quantityUK,
