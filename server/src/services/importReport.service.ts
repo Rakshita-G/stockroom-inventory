@@ -27,10 +27,15 @@ export async function generateImportReport(filePath: string | Buffer) {
 
     const errors = [...validation.errors];
     const warnings = [...validation.warnings];
+    const pendingReasons = [...validation.pendingReasons];
 
+    // CLIENT APPROVED:
+    // Suspected duplicates may be loaded separately.
+    // Preserve duplicate flags for client review.
+    // Do not merge or delete any duplicate records.
     if (duplicate) {
       warnings.push(
-        "Suspected duplicate item requires client confirmation"
+        "Suspected duplicate item flagged for client review. Import separately without merging."
       );
     }
 
@@ -40,9 +45,12 @@ export async function generateImportReport(filePath: string | Buffer) {
       | "CORRECTION_PROPOSED"
       | "UNCHANGED_CANDIDATE";
 
+    // Only validation errors or other blocking warnings
+    // prevent an item master record from being imported.
+    // Duplicate flags and pending conversions are non-blocking.
     if (errors.length > 0) {
       status = "SKIP_CANDIDATE";
-    } else if (warnings.length > 0) {
+    } else if (validation.warnings.length > 0) {
       status = "REQUIRES_REVIEW";
     } else if (normalization.isCorrected) {
       status = "CORRECTION_PROPOSED";
@@ -70,13 +78,25 @@ export async function generateImportReport(filePath: string | Buffer) {
 
       warnings,
 
+      pendingReasons,
+
+      conversionStatus: pendingReasons.length > 0
+        ? "PENDING_VERIFICATION"
+        : "NOT_REQUIRED",
+
       suspectedDuplicate: duplicate
         ? {
             matchingRowNumbers: duplicate.rowNumbers.filter(
               number => number !== row.rowNumber
             ),
+
             matchingFields: duplicate.matchingFields,
-            reason: duplicate.reason
+
+            reason: duplicate.reason,
+
+            reviewStatus: "PENDING_CLIENT_REVIEW",
+
+            mergeAllowed: false
           }
         : null
     };
@@ -99,16 +119,32 @@ export async function generateImportReport(filePath: string | Buffer) {
 
     skipCandidates: report.filter(
       row => row.status === "SKIP_CANDIDATE"
+    ).length,
+
+    pendingConversionRows: report.filter(
+      row => row.pendingReasons.length > 0
+    ).length,
+
+    eligibleDuplicateRows: report.filter(
+      row =>
+        row.suspectedDuplicate !== null &&
+        (
+          row.status === "UNCHANGED_CANDIDATE" ||
+          row.status === "CORRECTION_PROPOSED"
+        )
     ).length
   };
 
   return {
     mode: "DRY_RUN",
+
     summary,
+
     duplicateSummary: {
       suspectedDuplicateGroups: duplicateGroups.length,
       suspectedDuplicateRows: duplicateMap.size
     },
+
     report
   };
 }

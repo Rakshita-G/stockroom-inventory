@@ -1,4 +1,3 @@
-
 import { normalizeRow } from "./dataNormalizer.service.js";
 
 type MappedRow = Parameters<typeof normalizeRow>[0];
@@ -28,16 +27,14 @@ const provisionalCategoryMappings: Record<string, string> = {
   TILES: "TILES"
 };
 
-// PROVISIONAL: Awaiting client confirmation.
-// SQFT is excluded as a primary unit.
+// PROVISIONAL: Awaiting Mr. Narayanan's confirmation.
 const provisionalPrimaryUnits = new Set([
   "BAG", "BOX", "COIL", "KG", "LTR",
   "MT", "MTR", "NOS", "PCS", "PKT",
   "RMT", "TIN"
 ]);
 
-// Existing canonical categories eligible under
-// the latest client instruction.
+// Existing canonical categories.
 // Category aliases remain provisional.
 const confirmedCategories = new Set<string>([
   "CEMENT",
@@ -51,8 +48,7 @@ const confirmedCategories = new Set<string>([
   "TILES"
 ]);
 
-// Conservative initial list of standard primary units.
-// Remaining primary units require confirmation.
+// Currently accepted primary units.
 const confirmedPrimaryUnits = new Set<string>([
   "BAG",
   "BOX",
@@ -77,6 +73,7 @@ export function validateRow(input: MappedRow) {
 
   const errors: string[] = [];
   const warnings: string[] = [];
+  const pendingReasons: string[] = [];
 
   function addError(
     field: string,
@@ -84,6 +81,16 @@ export function validateRow(input: MappedRow) {
     reason: string
   ) {
     errors.push(
+      `${field}: ${reason}. Original value: ${JSON.stringify(value)}`
+    );
+  }
+
+  function addPending(
+    field: string,
+    value: unknown,
+    reason: string
+  ) {
+    pendingReasons.push(
       `${field}: ${reason}. Original value: ${JSON.stringify(value)}`
     );
   }
@@ -114,7 +121,7 @@ export function validateRow(input: MappedRow) {
     }
   }
 
-  // Validate category without guessing or mapping aliases.
+  // Validate category without applying provisional mappings.
   const category = String(row.category ?? "").toUpperCase();
 
   if (!isMissing(row.category)) {
@@ -214,18 +221,24 @@ export function validateRow(input: MappedRow) {
     }
   }
 
-  // Do not guess conversion direction or factor.
+  // CLIENT APPROVED:
+  // Load otherwise valid item master records.
+  // Keep unconfirmed conversions and dependent
+  // opening-stock quantities pending.
   if (
     !isMissing(row.alternateUnit) ||
-    row.conversionFactor !== null
+    (
+      row.conversionFactor !== null &&
+      row.conversionFactor !== undefined
+    )
   ) {
-    addError(
+    addPending(
       "ALT_UOM",
       input.alternateUnit,
       "Conversion direction not confirmed"
     );
 
-    addError(
+    addPending(
       "CONV",
       input.conversionFactor,
       "Conversion factor requires verification"
@@ -240,7 +253,8 @@ export function validateRow(input: MappedRow) {
     category === "STE" ||
     /\b(TMT|STEEL|FE500D|FE500|FE550)\b/.test(itemName);
 
-  // Hold steel yard quantities until unit markings are confirmed.
+  // Retain the existing restriction on unconfirmed
+  // steel yard quantities.
   if (isSteel) {
     const yardQuantities = {
       QTY_UK: row.quantityUK,
@@ -262,6 +276,7 @@ export function validateRow(input: MappedRow) {
     rowNumber: row.rowNumber,
     isValid: errors.length === 0,
     errors,
-    warnings
+    warnings,
+    pendingReasons
   };
 }

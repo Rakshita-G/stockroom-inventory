@@ -21,15 +21,20 @@ export async function importExcelItems(
     throw new Error("Company not found");
   }
 
-  const fileContent = await readFile(filePath);
+  const fileContent = Buffer.isBuffer(filePath)
+    ? filePath
+    : await readFile(filePath);
 
-const dryRun = await generateImportReport(fileContent);
+  const dryRun = await generateImportReport(fileContent);
 
-await verifyImportSource(
-  companyId,
-  sourceId,
-  fileContent
-);
+  // Prevent changed source files from being imported
+  // under an existing source identity.
+  await verifyImportSource(
+    companyId,
+    sourceId,
+    fileContent
+  );
+
   const report = [];
 
   for (const row of dryRun.report) {
@@ -38,8 +43,13 @@ await verifyImportSource(
       row.rowNumber
     );
 
-    const reasons = [...row.errors, ...row.warnings];
+    const reasons = [
+      ...row.errors,
+      ...row.warnings,
+      ...row.pendingReasons
+    ];
 
+    // Retain all blocking validation rules.
     if (
       row.status === "SKIP_CANDIDATE" ||
       row.status === "REQUIRES_REVIEW"
@@ -49,7 +59,11 @@ await verifyImportSource(
         itemCode,
         status: "SKIPPED",
         reasons,
-        openingStockStatus: "NOT_IMPORTED"
+        openingStockStatus: "NOT_IMPORTED",
+        openingStockReasons: [
+          "Item master record held by validation rules",
+          ...row.pendingReasons
+        ]
       });
 
       continue;
@@ -58,29 +72,51 @@ await verifyImportSource(
     const item = row.normalized;
 
     try {
+      // Each source row receives its own stable item code.
+      // Suspected duplicates are not merged.
       await importItem({
         companyId,
         code: itemCode,
         name: String(item.itemName),
         baseUnit: String(item.unit),
+
         category: item.category == null
-  ? undefined : String(item.category),
+          ? undefined
+          : String(item.category),
 
-brand: item.brand == null
-  ? undefined : String(item.brand),
+        brand: item.brand == null
+          ? undefined
+          : String(item.brand),
 
-hsnCode: item.hsnCode == null
-  ? undefined : String(item.hsnCode)
+        hsnCode: item.hsnCode == null
+          ? undefined
+          : String(item.hsnCode)
       });
 
       report.push({
         ...row,
         itemCode,
+
         status: row.corrections.length > 0
           ? "CORRECTED"
           : "LOADED",
-        reasons: [],
-        openingStockStatus: "PENDING"
+
+        // Preserve non-blocking duplicate warnings
+        // and pending conversion reasons.
+        reasons: [
+          ...row.warnings,
+          ...row.pendingReasons
+        ],
+
+        // Opening stock is not posted by this loader.
+        openingStockStatus: row.pendingReasons.length > 0
+          ? "PENDING_CONVERSION"
+          : "PENDING",
+
+        openingStockReasons: [
+          ...row.pendingReasons,
+          "Opening stock awaiting stock-ledger integration"
+        ]
       });
 
     } catch (error) {
@@ -92,13 +128,27 @@ hsnCode: item.hsnCode == null
         ...row,
         itemCode,
         status: "SKIPPED",
+
         reasons: [
+          ...reasons,
           `Database import conflict: ${error.message}`
         ],
-        openingStockStatus: "NOT_IMPORTED"
+
+        openingStockStatus: "NOT_IMPORTED",
+
+        openingStockReasons: [
+          "Item master database import conflict",
+          ...row.pendingReasons
+        ]
       });
     }
   }
+
+  const importedRows = report.filter(
+    row =>
+      row.status === "LOADED" ||
+      row.status === "CORRECTED"
+  );
 
   return {
     mode: "ITEM_MASTER_ONLY",
@@ -116,7 +166,21 @@ hsnCode: item.hsnCode == null
 
       skipped: report.filter(
         row => row.status === "SKIPPED"
-      ).length
+      ).length,
+
+      totalImported: importedRows.length,
+
+      importedDuplicateRows: importedRows.filter(
+        row => row.suspectedDuplicate !== null
+      ).length,
+
+      importedPendingConversionRows: importedRows.filter(
+        row => row.pendingReasons.length > 0
+      ).length,
+
+      pendingOpeningStockRows: importedRows.length,
+
+      openingStockImported: 0
     },
 
     duplicateSummary: dryRun.duplicateSummary,
