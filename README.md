@@ -230,3 +230,11 @@ The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prism
 - Stock movement actors must be derived from authenticated identity, not request-body values.
 - Client-specific unit conversion tests remain pending confirmation of conversion factors.
 - Existing staff records, if present, require an employee-code backfill before applying the new migration.
+## Unit Conversion History and Database Constraints
+
+- Only one active conversion is allowed per company, item variant and directed unit pair.
+- When a conversion factor changes, the intended approach is to deactivate the previous conversion and insert the new conversion within the same database transaction.
+- Historical conversion records must be preserved.
+- The partial unique index and database CHECK constraints are maintained through SQL migrations.
+- Use `prisma migrate deploy` to apply committed migrations. Do not use `prisma db push` as a replacement for migrations because it does not guarantee preservation of custom SQL constraints.
+- The conversion update transaction must be enforced when the conversion update API is implemented.
