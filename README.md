@@ -200,3 +200,33 @@ Compatibility testing and mentor review are pending.
 Environment credentials, generated Prisma files,
 confidential client spreadsheets and import reports
 must not be committed to GitHub.
+## Automated Schema Tests and CI
+
+Automated schema tests verify:
+
+- Item code uniqueness within a company.
+- Reuse of item codes across different companies.
+- Employee code uniqueness within a company.
+- Multiple site assignments for staff.
+- Rejection of duplicate and cross-company staff site assignments.
+
+All three automated tests passed locally.
+
+GitHub Actions is configured to validate the Prisma schema, generate Prisma Client, apply migrations to an isolated PostgreSQL database, build the frontend and backend, and run automated tests.
+
+## Security Audit Update — 22 December 2026
+
+- Frontend: 0 vulnerabilities.
+- Backend `npm audit`: 4 high-severity vulnerabilities.
+- Backend `npm audit --omit=dev`: 4 high-severity vulnerabilities.
+- Affected dependencies: `deepmerge-ts` and `effect`, through Prisma's dependency chain.
+
+The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prisma 6.19.3 is retained pending mentor review and an approved remediation plan.
+
+## Pending Integration
+
+- Authentication must identify the signed-in staff member.
+- API authorization must enforce staff site assignments.
+- Stock movement actors must be derived from authenticated identity, not request-body values.
+- Client-specific unit conversion tests remain pending confirmation of conversion factors.
+- Existing staff records, if present, require an employee-code backfill before applying the new migration.
