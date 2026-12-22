@@ -1,0 +1,138 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id              String           @id @default(uuid())
+  name            String
+  sites           Site[]
+  locations       Location[]
+  staffRoles      StaffRole[]
+  staff           Staff[]
+  itemVariants    ItemVariant[]
+  unitConversions UnitConversion[]
+
+  @@map("companies")
+}
+
+model Site {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  name      String
+  code      String
+
+  company          Company     @relation(fields: [companyId], references: [id])
+  locations        Location[]
+  staffAssignments StaffSite[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@map("sites")
+}
+
+model Location {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  siteId    String @map("site_id")
+  name      String
+  code      String
+
+  company Company @relation(fields: [companyId], references: [id])
+  site    Site    @relation(fields: [companyId, siteId], references: [companyId, id])
+
+  @@unique([companyId, siteId, code])
+  @@map("locations")
+}
+
+model StaffRole {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+  name      String
+
+  company Company @relation(fields: [companyId], references: [id])
+  staff   Staff[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@map("staff_roles")
+}
+
+model Staff {
+  id           String  @id @default(uuid())
+  companyId    String  @map("company_id")
+  roleId       String  @map("role_id")
+  employeeCode String  @map("employee_code")
+  name         String
+  isActive     Boolean @default(true) @map("is_active")
+
+  company Company     @relation(fields: [companyId], references: [id])
+  role    StaffRole   @relation(fields: [companyId, roleId], references: [companyId, id])
+  sites   StaffSite[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, employeeCode])
+  @@index([companyId, roleId])
+  @@map("staff")
+}
+
+// Staff can be assigned to multiple sites.
+// Composite foreign keys prevent cross-company assignments.
+model StaffSite {
+  companyId String @map("company_id")
+  staffId   String @map("staff_id")
+  siteId    String @map("site_id")
+
+  staff Staff @relation(fields: [companyId, staffId], references: [companyId, id])
+  site  Site  @relation(fields: [companyId, siteId], references: [companyId, id])
+
+  @@id([companyId, staffId, siteId])
+  @@index([companyId, siteId])
+  @@map("staff_sites")
+}
+
+model ItemVariant {
+  id        String  @id @default(uuid())
+  companyId String  @map("company_id")
+  code      String
+  name      String
+  category  String?
+  brand     String?
+  baseUnit  String  @map("base_unit")
+  hsnCode   String? @map("hsn_code")
+  isActive  Boolean @default(true) @map("is_active")
+
+  company         Company          @relation(fields: [companyId], references: [id])
+  unitConversions UnitConversion[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@map("item_variants")
+}
+
+model UnitConversion {
+  id            String @id @default(uuid())
+  companyId     String @map("company_id")
+  itemVariantId String @map("item_variant_id")
+  fromUnit      String @map("from_unit")
+  toUnit        String @map("to_unit")
+
+  /// Internal formula: toQuantity = fromQuantity * factor.
+  /// Client Excel CONV values must not be imported
+  /// until their direction and factor are verified.
+  factor Decimal @db.Decimal(24, 12)
+
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  isActive      Boolean  @default(true) @map("is_active")
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+
+  @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
+  @@map("unit_conversions")
+}

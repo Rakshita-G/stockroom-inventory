@@ -111,3 +111,130 @@ Week 1 - Initial project setup.
 - [x] Redis connection verification
 - [x] Frontend build verification
 - [x] Backend build verification
+
+## Week 2 - Prisma Database Schema
+
+### Database Models
+
+- Company - Company information
+- Site - Company-specific sites
+- Location - Storage locations within sites
+- StaffRole - Company-specific staff roles
+- ItemVariant - Company-specific inventory items
+
+### Prisma Setup
+
+Start Docker Desktop and run from the repository root:
+
+```powershell
+docker compose up -d
+cd server
+npm ci
+```
+
+Copy the environment template:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Update DATABASE_URL in .env with the local database
+credentials. Do not overwrite an existing configured .env.
+
+### Apply Database Migrations
+
+```powershell
+npm run prisma:deploy
+```
+
+### Generate Prisma Client
+
+```powershell
+npm run prisma:generate
+```
+
+### Check Migration Status
+
+```powershell
+npm run prisma:status
+```
+
+### Verify Database Tables
+
+```powershell
+docker compose exec postgres psql -U stockroom -d stockroom_db -c "\dt"
+```
+
+### Company-Level Item Code Uniqueness
+
+Item variants use a composite unique constraint:
+
+    @@unique([companyId, code])
+
+- Duplicate item codes within one company are rejected.
+- Identical item codes across different companies are allowed.
+
+### Acceptance Testing
+
+- [x] Companies table created
+- [x] Sites table created
+- [x] Locations table created
+- [x] Staff roles table created
+- [x] Item variants table created
+- [x] Same-company duplicate item code rejected
+- [x] Different-company identical item code accepted
+- [x] Temporary test data rolled back
+- [x] TypeScript build passed
+
+### Known Security Issues
+
+Prisma 6.19.3 currently reports four high-severity
+dependency vulnerabilities involving deepmerge-ts
+and effect.
+
+The suggested fix requires a major Prisma upgrade.
+Compatibility testing and mentor review are pending.
+
+### Data Protection
+
+Environment credentials, generated Prisma files,
+confidential client spreadsheets and import reports
+must not be committed to GitHub.
+## Automated Schema Tests and CI
+
+Automated schema tests verify:
+
+- Item code uniqueness within a company.
+- Reuse of item codes across different companies.
+- Employee code uniqueness within a company.
+- Multiple site assignments for staff.
+- Rejection of duplicate and cross-company staff site assignments.
+
+All three automated tests passed locally.
+
+GitHub Actions is configured to validate the Prisma schema, generate Prisma Client, apply migrations to an isolated PostgreSQL database, build the frontend and backend, and run automated tests.
+
+## Security Audit Update — 22 December 2026
+
+- Frontend: 0 vulnerabilities.
+- Backend `npm audit`: 4 high-severity vulnerabilities.
+- Backend `npm audit --omit=dev`: 4 high-severity vulnerabilities.
+- Affected dependencies: `deepmerge-ts` and `effect`, through Prisma's dependency chain.
+
+The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prisma 6.19.3 is retained pending mentor review and an approved remediation plan.
+
+## Pending Integration
+
+- Authentication must identify the signed-in staff member.
+- API authorization must enforce staff site assignments.
+- Stock movement actors must be derived from authenticated identity, not request-body values.
+- Client-specific unit conversion tests remain pending confirmation of conversion factors.
+- Existing staff records, if present, require an employee-code backfill before applying the new migration.
+## Unit Conversion History and Database Constraints
+
+- Only one active conversion is allowed per company, item variant and directed unit pair.
+- When a conversion factor changes, the intended approach is to deactivate the previous conversion and insert the new conversion within the same database transaction.
+- Historical conversion records must be preserved.
+- The partial unique index and database CHECK constraints are maintained through SQL migrations.
+- Use `prisma migrate deploy` to apply committed migrations. Do not use `prisma db push` as a replacement for migrations because it does not guarantee preservation of custom SQL constraints.
+- The conversion update transaction must be enforced when the conversion update API is implemented.
