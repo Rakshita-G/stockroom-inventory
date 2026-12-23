@@ -13,7 +13,8 @@
     "prisma:deploy": "prisma migrate deploy",
     "loader:worker": "tsx src/workers/dataLoader.worker.ts",
     "loader:import": "tsx src/queues/importExcelJob.ts",
-    "loader:report": "tsx src/services/testImportReport.ts"
+    "loader:report": "tsx src/services/testImportReport.ts",
+    "test": "tsx --test tests/schema.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
