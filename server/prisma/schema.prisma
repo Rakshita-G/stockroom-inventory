@@ -17,6 +17,7 @@ model Company {
   staff           Staff[]
   itemVariants    ItemVariant[]
   unitConversions UnitConversion[]
+  stockMovements StockMovement[]
 
   @@map("companies")
 }
@@ -30,6 +31,7 @@ model Site {
   company          Company     @relation(fields: [companyId], references: [id])
   locations        Location[]
   staffAssignments StaffSite[]
+  stockMovements StockMovement[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -45,7 +47,9 @@ model Location {
 
   company Company @relation(fields: [companyId], references: [id])
   site    Site    @relation(fields: [companyId, siteId], references: [companyId, id])
+  stockMovements StockMovement[]
 
+  @@unique([companyId, siteId, id])
   @@unique([companyId, siteId, code])
   @@map("locations")
 }
@@ -74,6 +78,7 @@ model Staff {
   company Company     @relation(fields: [companyId], references: [id])
   role    StaffRole   @relation(fields: [companyId, roleId], references: [companyId, id])
   sites   StaffSite[]
+  stockMovements StockMovement[] @relation("StockMovementActor")
 
   @@unique([companyId, id])
   @@unique([companyId, employeeCode])
@@ -109,6 +114,7 @@ model ItemVariant {
 
   company         Company          @relation(fields: [companyId], references: [id])
   unitConversions UnitConversion[]
+  stockMovements StockMovement[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -135,4 +141,30 @@ model UnitConversion {
 
   @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
   @@map("unit_conversions")
+}
+
+model StockMovement {
+  id            String   @id @default(uuid())
+  companyId     String   @map("company_id")
+  siteId        String   @map("site_id")
+  locationId    String   @map("location_id")
+  itemVariantId String   @map("item_variant_id")
+  actorId       String   @map("actor_id")
+
+  movementType  String   @map("movement_type")
+  quantity      Decimal  @db.Decimal(24, 12)
+  unit          String
+  reference     String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  site        Site        @relation(fields: [companyId, siteId], references: [companyId, id])
+  location    Location    @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id])
+  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+  actor       Staff       @relation("StockMovementActor", fields: [companyId, actorId], references: [companyId, id])
+
+  @@index([companyId, itemVariantId, siteId, locationId])
+  @@index([companyId, siteId, locationId, createdAt])
+  @@index([companyId, actorId])
+  @@map("stock_movements")
 }
