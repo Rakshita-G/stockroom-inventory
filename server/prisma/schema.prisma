@@ -17,6 +17,7 @@ model Company {
   staff           Staff[]
   itemVariants    ItemVariant[]
   unitConversions UnitConversion[]
+  importSources   ImportSource[]
 
   @@map("companies")
 }
@@ -135,4 +136,17 @@ model UnitConversion {
 
   @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
   @@map("unit_conversions")
+}
+
+model ImportSource {
+  id          String   @id @default(uuid())
+  companyId   String   @map("company_id")
+  sourceId    String   @map("source_id")
+  fingerprint String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, sourceId])
+  @@map("import_sources")
 }
