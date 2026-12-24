@@ -9,15 +9,17 @@ datasource db {
 }
 
 model Company {
-  id              String           @id @default(uuid())
-  name            String
-  sites           Site[]
-  locations       Location[]
-  staffRoles      StaffRole[]
-  staff           Staff[]
-  itemVariants    ItemVariant[]
-  unitConversions UnitConversion[]
-  stockMovements StockMovement[]
+  id               String            @id @default(uuid())
+  name             String
+  sites            Site[]
+  locations        Location[]
+  staffRoles       StaffRole[]
+  staff            Staff[]
+  itemVariants     ItemVariant[]
+  unitConversions  UnitConversion[]
+  stockMovements   StockMovement[]
+  purchaseOrders   PurchaseOrder[]
+  purchaseReceipts PurchaseReceipt[]
 
   @@map("companies")
 }
@@ -28,10 +30,11 @@ model Site {
   name      String
   code      String
 
-  company          Company     @relation(fields: [companyId], references: [id])
+  company          Company         @relation(fields: [companyId], references: [id])
   locations        Location[]
   staffAssignments StaffSite[]
-  stockMovements StockMovement[]
+  stockMovements   StockMovement[]
+  purchaseOrders   PurchaseOrder[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -45,9 +48,10 @@ model Location {
   name      String
   code      String
 
-  company Company @relation(fields: [companyId], references: [id])
-  site    Site    @relation(fields: [companyId, siteId], references: [companyId, id])
-  stockMovements StockMovement[]
+  company              Company               @relation(fields: [companyId], references: [id])
+  site                 Site                  @relation(fields: [companyId, siteId], references: [companyId, id])
+  stockMovements       StockMovement[]
+  purchaseReceiptLines PurchaseReceiptLine[]
 
   @@unique([companyId, siteId, id])
   @@unique([companyId, siteId, code])
@@ -75,10 +79,11 @@ model Staff {
   name         String
   isActive     Boolean @default(true) @map("is_active")
 
-  company Company     @relation(fields: [companyId], references: [id])
-  role    StaffRole   @relation(fields: [companyId, roleId], references: [companyId, id])
-  sites   StaffSite[]
-  stockMovements StockMovement[] @relation("StockMovementActor")
+  company          Company           @relation(fields: [companyId], references: [id])
+  role             StaffRole         @relation(fields: [companyId, roleId], references: [companyId, id])
+  sites            StaffSite[]
+  stockMovements   StockMovement[]   @relation("StockMovementActor")
+  purchaseReceipts PurchaseReceipt[] @relation("PurchaseReceiptActor")
 
   @@unique([companyId, id])
   @@unique([companyId, employeeCode])
@@ -112,9 +117,10 @@ model ItemVariant {
   hsnCode   String? @map("hsn_code")
   isActive  Boolean @default(true) @map("is_active")
 
-  company         Company          @relation(fields: [companyId], references: [id])
-  unitConversions UnitConversion[]
-  stockMovements StockMovement[]
+  company            Company             @relation(fields: [companyId], references: [id])
+  unitConversions    UnitConversion[]
+  stockMovements     StockMovement[]
+  purchaseOrderLines PurchaseOrderLine[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -144,27 +150,106 @@ model UnitConversion {
 }
 
 model StockMovement {
-  id            String   @id @default(uuid())
-  companyId     String   @map("company_id")
-  siteId        String   @map("site_id")
-  locationId    String   @map("location_id")
-  itemVariantId String   @map("item_variant_id")
-  actorId       String   @map("actor_id")
+  id            String @id @default(uuid())
+  companyId     String @map("company_id")
+  siteId        String @map("site_id")
+  locationId    String @map("location_id")
+  itemVariantId String @map("item_variant_id")
+  actorId       String @map("actor_id")
 
-  movementType  String   @map("movement_type")
-  quantity      Decimal  @db.Decimal(24, 12)
-  unit          String
-  reference     String?
-  createdAt     DateTime @default(now()) @map("created_at")
+  movementType String   @map("movement_type")
+  quantity     Decimal  @db.Decimal(24, 12)
+  unit         String
+  reference    String?
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  company     Company     @relation(fields: [companyId], references: [id])
-  site        Site        @relation(fields: [companyId, siteId], references: [companyId, id])
-  location    Location    @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id])
-  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
-  actor       Staff       @relation("StockMovementActor", fields: [companyId, actorId], references: [companyId, id])
+  company             Company              @relation(fields: [companyId], references: [id])
+  site                Site                 @relation(fields: [companyId, siteId], references: [companyId, id])
+  location            Location             @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id])
+  itemVariant         ItemVariant          @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+  actor               Staff                @relation("StockMovementActor", fields: [companyId, actorId], references: [companyId, id])
+  purchaseReceiptLine PurchaseReceiptLine?
 
   @@index([companyId, itemVariantId, siteId, locationId])
   @@index([companyId, siteId, locationId, createdAt])
   @@index([companyId, actorId])
   @@map("stock_movements")
+}
+
+model PurchaseOrder {
+  id           String   @id @default(uuid())
+  companyId    String   @map("company_id")
+  siteId       String   @map("site_id")
+  orderNumber  String   @map("order_number")
+  supplierName String?  @map("supplier_name")
+  status       String   @default("OPEN")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  company  Company             @relation(fields: [companyId], references: [id])
+  site     Site                @relation(fields: [companyId, siteId], references: [companyId, id])
+  lines    PurchaseOrderLine[]
+  receipts PurchaseReceipt[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, orderNumber])
+  @@index([companyId, siteId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id               String  @id @default(uuid())
+  companyId        String  @map("company_id")
+  purchaseOrderId  String  @map("purchase_order_id")
+  itemVariantId    String  @map("item_variant_id")
+  orderedQuantity  Decimal @map("ordered_quantity") @db.Decimal(24, 12)
+  receivedQuantity Decimal @default(0) @map("received_quantity") @db.Decimal(24, 12)
+  unit             String
+
+  purchaseOrder PurchaseOrder         @relation(fields: [companyId, purchaseOrderId], references: [companyId, id])
+  itemVariant   ItemVariant           @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+  receiptLines  PurchaseReceiptLine[]
+
+  @@unique([companyId, purchaseOrderId, id])
+  @@index([companyId, purchaseOrderId])
+  @@map("purchase_order_lines")
+}
+
+model PurchaseReceipt {
+  id              String   @id @default(uuid())
+  companyId       String   @map("company_id")
+  purchaseOrderId String   @map("purchase_order_id")
+  actorId         String   @map("actor_id")
+  receivedAt      DateTime @default(now()) @map("received_at")
+  reference       String?
+
+  company       Company               @relation(fields: [companyId], references: [id])
+  purchaseOrder PurchaseOrder         @relation(fields: [companyId, purchaseOrderId], references: [companyId, id])
+  actor         Staff                 @relation("PurchaseReceiptActor", fields: [companyId, actorId], references: [companyId, id])
+  lines         PurchaseReceiptLine[]
+
+  @@unique([companyId, purchaseOrderId, id])
+  @@index([companyId, purchaseOrderId, receivedAt])
+  @@map("purchase_receipts")
+}
+
+model PurchaseReceiptLine {
+  id                  String   @id @default(uuid())
+  companyId           String   @map("company_id")
+  purchaseOrderId     String   @map("purchase_order_id")
+  receiptId           String   @map("receipt_id")
+  purchaseOrderLineId String   @map("purchase_order_line_id")
+  siteId              String   @map("site_id")
+  locationId          String   @map("location_id")
+  stockMovementId     String   @unique @map("stock_movement_id")
+  quantity            Decimal  @db.Decimal(24, 12)
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  purchaseReceipt PurchaseReceipt   @relation(fields: [companyId, purchaseOrderId, receiptId], references: [companyId, purchaseOrderId, id])
+  orderLine       PurchaseOrderLine @relation(fields: [companyId, purchaseOrderId, purchaseOrderLineId], references: [companyId, purchaseOrderId, id])
+  location        Location          @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id])
+  stockMovement   StockMovement     @relation(fields: [stockMovementId], references: [id])
+
+  @@index([companyId, purchaseOrderId, receiptId])
+  @@map("purchase_receipt_lines")
 }
