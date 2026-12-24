@@ -238,3 +238,27 @@ The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prism
 - The partial unique index and database CHECK constraints are maintained through SQL migrations.
 - Use `prisma migrate deploy` to apply committed migrations. Do not use `prisma db push` as a replacement for migrations because it does not guarantee preservation of custom SQL constraints.
 - The conversion update transaction must be enforced when the conversion update API is implemented.
+
+## Week 3 - Purchase Order Receiving
+
+Create a purchase order with one or more item lines:
+
+```http
+POST /api/purchase-orders
+```
+
+Each line records its ordered quantity and unit. Receive part of an order line with:
+
+```http
+POST /api/purchase-orders/{purchaseOrderId}/receipts
+```
+
+The receipt request includes `companyId`, `actorId`, `purchaseOrderLineId`, `locationId`, and a positive `quantity`. The API records the receipt and a `RECEIPT` stock movement in one database transaction. It rejects a quantity above the remaining ordered amount.
+
+Read the order and its remaining quantities with:
+
+```http
+GET /api/purchase-orders/{purchaseOrderId}?companyId={companyId}
+```
+
+For example, receiving 3 of 5 units shows `receivedQuantity` 3 and `openQuantity` 2.
