@@ -1,19 +1,19 @@
 import express from 'express';
 import cors from 'cors';
 import stockLedgerRouter from './routes/stockledger.js';
+import countsRouter from './routes/counts.js';
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
 
-// Health check
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok' });
 });
 
-// Stock Ledger APIs
 app.use('/api', stockLedgerRouter);
+app.use('/api', countsRouter);
 
 const PORT = process.env.PORT || 4000;
 
