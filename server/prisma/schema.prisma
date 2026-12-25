@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -17,7 +18,8 @@ model Company {
   staff           Staff[]
   itemVariants    ItemVariant[]
   unitConversions UnitConversion[]
-  stockMovements StockMovement[]
+  stockMovements  StockMovement[]
+  stockCounts     StockCount[]
 
   @@map("companies")
 }
@@ -31,7 +33,8 @@ model Site {
   company          Company     @relation(fields: [companyId], references: [id])
   locations        Location[]
   staffAssignments StaffSite[]
-  stockMovements StockMovement[]
+  stockMovements   StockMovement[]
+  stockCounts      StockCount[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -45,9 +48,10 @@ model Location {
   name      String
   code      String
 
-  company Company @relation(fields: [companyId], references: [id])
-  site    Site    @relation(fields: [companyId, siteId], references: [companyId, id])
+  company       Company        @relation(fields: [companyId], references: [id])
+  site          Site           @relation(fields: [companyId, siteId], references: [companyId, id])
   stockMovements StockMovement[]
+  stockCounts   StockCount[]
 
   @@unique([companyId, siteId, id])
   @@unique([companyId, siteId, code])
@@ -75,10 +79,12 @@ model Staff {
   name         String
   isActive     Boolean @default(true) @map("is_active")
 
-  company Company     @relation(fields: [companyId], references: [id])
-  role    StaffRole   @relation(fields: [companyId, roleId], references: [companyId, id])
-  sites   StaffSite[]
-  stockMovements StockMovement[] @relation("StockMovementActor")
+  company             Company       @relation(fields: [companyId], references: [id])
+  role                StaffRole     @relation(fields: [companyId, roleId], references: [companyId, id])
+  sites               StaffSite[]
+  stockMovements      StockMovement[] @relation("StockMovementActor")
+  stockCountsCreated  StockCount[]  @relation("StockCountActor")
+  stockCountsApproved StockCount[]  @relation("StockCountApprover")
 
   @@unique([companyId, id])
   @@unique([companyId, employeeCode])
@@ -86,8 +92,6 @@ model Staff {
   @@map("staff")
 }
 
-// Staff can be assigned to multiple sites.
-// Composite foreign keys prevent cross-company assignments.
 model StaffSite {
   companyId String @map("company_id")
   staffId   String @map("staff_id")
@@ -114,7 +118,8 @@ model ItemVariant {
 
   company         Company          @relation(fields: [companyId], references: [id])
   unitConversions UnitConversion[]
-  stockMovements StockMovement[]
+  stockMovements  StockMovement[]
+  stockCounts     StockCount[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -151,11 +156,11 @@ model StockMovement {
   itemVariantId String   @map("item_variant_id")
   actorId       String   @map("actor_id")
 
-  movementType  String   @map("movement_type")
-  quantity      Decimal  @db.Decimal(24, 12)
-  unit          String
-  reference     String?
-  createdAt     DateTime @default(now()) @map("created_at")
+  movementType String   @map("movement_type")
+  quantity     Decimal  @db.Decimal(24, 12)
+  unit         String
+  reference    String?
+  createdAt    DateTime @default(now()) @map("created_at")
 
   company     Company     @relation(fields: [companyId], references: [id])
   site        Site        @relation(fields: [companyId, siteId], references: [companyId, id])
@@ -163,8 +168,46 @@ model StockMovement {
   itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
   actor       Staff       @relation("StockMovementActor", fields: [companyId, actorId], references: [companyId, id])
 
+  stockCount StockCount?
+
+  @@unique([companyId, id])
   @@index([companyId, itemVariantId, siteId, locationId])
   @@index([companyId, siteId, locationId, createdAt])
   @@index([companyId, actorId])
   @@map("stock_movements")
+}
+
+model StockCount {
+  id                   String    @id @default(uuid())
+  companyId            String    @map("company_id")
+  siteId               String    @map("site_id")
+  locationId           String    @map("location_id")
+  itemVariantId        String    @map("item_variant_id")
+  actorId              String    @map("actor_id")
+
+  countedQuantity      Decimal   @map("counted_quantity") @db.Decimal(24, 12)
+  systemQuantity       Decimal   @map("system_quantity") @db.Decimal(24, 12)
+  difference           Decimal   @db.Decimal(24, 12)
+  unit                 String
+  status               String    @default("PENDING")
+
+  approvedById         String?   @map("approved_by_id")
+  approvedAt           DateTime? @map("approved_at")
+  adjustmentMovementId String?   @unique @map("adjustment_movement_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  site        Site        @relation(fields: [companyId, siteId], references: [companyId, id])
+  location    Location    @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id])
+  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+
+  actor      Staff  @relation("StockCountActor", fields: [companyId, actorId], references: [companyId, id])
+  approvedBy Staff? @relation("StockCountApprover", fields: [companyId, approvedById], references: [companyId, id])
+
+  adjustmentMovement StockMovement? @relation(fields: [companyId, adjustmentMovementId], references: [companyId, id])
+  @@unique([companyId, adjustmentMovementId])
+  @@index([companyId, siteId, status])
+  @@index([companyId, itemVariantId, locationId])
+  @@map("stock_counts")
 }
