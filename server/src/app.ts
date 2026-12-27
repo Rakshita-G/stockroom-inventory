@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import stockLedgerRouter from './routes/stockledger.js';
+import receivingRouter from './routes/receiving.js';
 import authRouter from './routes/auth.js';
 
 export const app = express();
@@ -14,3 +15,4 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api', stockLedgerRouter);
+app.use('/api', receivingRouter);

@@ -12,7 +12,7 @@
     "prisma:status": "prisma migrate status",
     "prisma:deploy": "prisma migrate deploy",
     "staff:set-password": "tsx scripts/set-staff-password.ts",
-    "test": "tsx --test tests/schema.test.ts tests/stockledger.test.ts"
+    "test": "tsx --test tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
