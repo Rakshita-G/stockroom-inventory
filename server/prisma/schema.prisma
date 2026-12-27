@@ -77,6 +77,7 @@ model Staff {
   roleId       String  @map("role_id")
   employeeCode String  @map("employee_code")
   name         String
+  passwordHash String? @map("password_hash")
   isActive     Boolean @default(true) @map("is_active")
 
   company          Company           @relation(fields: [companyId], references: [id])
@@ -142,10 +143,12 @@ model UnitConversion {
   effectiveFrom DateTime @default(now()) @map("effective_from")
   isActive      Boolean  @default(true) @map("is_active")
 
-  company     Company     @relation(fields: [companyId], references: [id])
-  itemVariant ItemVariant @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+  company        Company         @relation(fields: [companyId], references: [id])
+  itemVariant    ItemVariant     @relation(fields: [companyId, itemVariantId], references: [companyId, id])
+  stockMovements StockMovement[]
 
   @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
+  @@unique([companyId, itemVariantId, id])
   @@map("unit_conversions")
 }
 
@@ -157,11 +160,16 @@ model StockMovement {
   itemVariantId String @map("item_variant_id")
   actorId       String @map("actor_id")
 
-  movementType String   @map("movement_type")
-  quantity     Decimal  @db.Decimal(24, 12)
-  unit         String
-  reference    String?
-  createdAt    DateTime @default(now()) @map("created_at")
+  movementType     String   @map("movement_type")
+  quantity         Decimal  @db.Decimal(24, 12)
+  unit             String
+  baseQuantity     Decimal  @map("base_quantity") @db.Decimal(24, 12)
+  baseUnit         String   @map("base_unit")
+  conversionFactor Decimal  @map("conversion_factor") @db.Decimal(24, 12)
+  idempotencyKey   String?  @map("idempotency_key")
+  reference        String?
+  createdAt        DateTime @default(now()) @map("created_at")
+  unitConversionId String?  @map("unit_conversion_id")
 
   company             Company              @relation(fields: [companyId], references: [id])
   site                Site                 @relation(fields: [companyId, siteId], references: [companyId, id])
@@ -169,7 +177,9 @@ model StockMovement {
   itemVariant         ItemVariant          @relation(fields: [companyId, itemVariantId], references: [companyId, id])
   actor               Staff                @relation("StockMovementActor", fields: [companyId, actorId], references: [companyId, id])
   purchaseReceiptLine PurchaseReceiptLine?
+  unitConversion      UnitConversion?      @relation(fields: [companyId, itemVariantId, unitConversionId], references: [companyId, itemVariantId, id])
 
+  @@unique([companyId, idempotencyKey])
   @@index([companyId, itemVariantId, siteId, locationId])
   @@index([companyId, siteId, locationId, createdAt])
   @@index([companyId, actorId])
@@ -222,6 +232,7 @@ model PurchaseReceipt {
   actorId         String   @map("actor_id")
   receivedAt      DateTime @default(now()) @map("received_at")
   reference       String?
+  idempotencyKey  String?  @map("idempotency_key")
 
   company       Company               @relation(fields: [companyId], references: [id])
   purchaseOrder PurchaseOrder         @relation(fields: [companyId, purchaseOrderId], references: [companyId, id])
@@ -229,6 +240,7 @@ model PurchaseReceipt {
   lines         PurchaseReceiptLine[]
 
   @@unique([companyId, purchaseOrderId, id])
+  @@unique([companyId, idempotencyKey])
   @@index([companyId, purchaseOrderId, receivedAt])
   @@map("purchase_receipts")
 }

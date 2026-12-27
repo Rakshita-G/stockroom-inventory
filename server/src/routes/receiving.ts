@@ -1,7 +1,10 @@
 import { Router, type Response } from 'express';
+import { Prisma } from '../generated/prisma/client.js';
 import { prisma } from '../lib/prisma.js';
+import { authenticate, type AuthenticatedRequest } from '../lib/auth.js';
 
 const router = Router();
+router.use(authenticate);
 const DECIMAL_SCALE = 1_000_000_000_000n;
 
 class ApiError extends Error {
@@ -95,6 +98,53 @@ function sendError(res: Response, error: unknown) {
   return res.status(500).json({ error: 'The receiving request could not be completed.' });
 }
 
+function authIdentity(req: AuthenticatedRequest) {
+  const auth = req.auth!;
+  return { companyId: auth.companyId, actorId: auth.staffId };
+}
+
+function resolveBaseQuantity(
+  quantity: { text: string; scaled: bigint },
+  unit: string,
+  baseUnit: string,
+  conversion: { id: string; factor: { toString(): string } } | null,
+) {
+  if (unit.trim().toUpperCase() === baseUnit.trim().toUpperCase()) {
+    return { baseQuantity: quantity.text, baseUnit, conversionFactor: '1', unitConversionId: null };
+  }
+  if (!conversion) throw new ApiError(400, 'Purchase order unit must match the item base unit or an active approved conversion.');
+
+  const factor = decimalToScaled(conversion.factor.toString(), 'conversion factor');
+  const product = quantity.scaled * factor.scaled;
+  const absolute = product < 0n ? -product : product;
+  const scaled = (absolute + DECIMAL_SCALE / 2n) / DECIMAL_SCALE;
+  if (scaled === 0n) throw new ApiError(400, 'Converted base quantity is below supported precision.');
+  return {
+    baseQuantity: formatScaled(scaled),
+    baseUnit,
+    conversionFactor: factor.text,
+    unitConversionId: conversion.id,
+  };
+}
+
+async function currentConversion(
+  repo: Pick<typeof prisma, 'unitConversion'>,
+  companyId: string,
+  itemVariantId: string,
+  unit: string,
+  baseUnit: string,
+) {
+  if (unit.trim().toUpperCase() === baseUnit.trim().toUpperCase()) return null;
+  const conversions = await repo.unitConversion.findMany({
+    where: { companyId, itemVariantId, isActive: true, effectiveFrom: { lte: new Date() } },
+    orderBy: { effectiveFrom: 'desc' },
+  });
+  return conversions.find((conversion) =>
+    conversion.fromUnit.trim().toUpperCase() === unit.trim().toUpperCase()
+    && conversion.toUnit.trim().toUpperCase() === baseUnit.trim().toUpperCase(),
+  ) ?? null;
+}
+
 async function assertActorAssigned(companyId: string, actorId: string, siteId: string) {
   const actor = await prisma.staff.findFirst({
     where: { id: actorId, companyId, isActive: true },
@@ -112,9 +162,8 @@ async function assertActorAssigned(companyId: string, actorId: string, siteId: s
 router.post('/purchase-orders', async (req, res) => {
   try {
     const body = isRecord(req.body) ? req.body : {};
-    const companyId = requiredString(body.companyId, 'companyId');
+    const { companyId, actorId } = authIdentity(req as AuthenticatedRequest);
     const siteId = requiredString(body.siteId, 'siteId');
-    const actorId = requiredString(body.actorId, 'actorId');
     const orderNumber = requiredString(body.orderNumber, 'orderNumber');
     const supplierName = typeof body.supplierName === 'string' ? body.supplierName.trim() : null;
 
@@ -129,6 +178,18 @@ router.post('/purchase-orders', async (req, res) => {
       const orderedQuantity = decimalToScaled(value.orderedQuantity, `lines[${index}].orderedQuantity`);
       return { itemVariantId, unit, orderedQuantity: orderedQuantity.text };
     });
+
+    for (const line of lines) {
+      const item = await prisma.itemVariant.findFirst({
+        where: { id: line.itemVariantId, companyId, isActive: true },
+        select: { id: true, baseUnit: true },
+      });
+      if (!item) throw new ApiError(400, 'An active item from this company is required for each line.');
+      if (line.unit.trim().toUpperCase() !== item.baseUnit.trim().toUpperCase()
+        && !await currentConversion(prisma, companyId, item.id, line.unit, item.baseUnit)) {
+        throw new ApiError(400, 'Purchase order unit must match the item base unit or an active approved conversion.');
+      }
+    }
 
     await assertActorAssigned(companyId, actorId, siteId);
 
@@ -152,7 +213,7 @@ router.post('/purchase-orders', async (req, res) => {
 
 router.get('/purchase-orders/:id', async (req, res) => {
   try {
-    const companyId = requiredString(req.query.companyId, 'companyId');
+    const { companyId } = authIdentity(req as AuthenticatedRequest);
     const id = requiredString(req.params.id, 'purchase order id');
     const order = await prisma.purchaseOrder.findFirst({
       where: { id, companyId },
@@ -169,8 +230,8 @@ router.get('/purchase-orders/:id', async (req, res) => {
 router.post('/purchase-orders/:id/receipts', async (req, res) => {
   try {
     const body = isRecord(req.body) ? req.body : {};
-    const companyId = requiredString(body.companyId, 'companyId');
-    const actorId = requiredString(body.actorId, 'actorId');
+    const { companyId, actorId } = authIdentity(req as AuthenticatedRequest);
+    const idempotencyKey = requiredString(body.idempotencyKey, 'idempotencyKey');
     const purchaseOrderLineId = requiredString(body.purchaseOrderLineId, 'purchaseOrderLineId');
     const locationId = requiredString(body.locationId, 'locationId');
     const received = decimalToScaled(body.quantity, 'quantity');
@@ -178,6 +239,32 @@ router.post('/purchase-orders/:id/receipts', async (req, res) => {
     const orderId = requiredString(req.params.id, 'purchase order id');
 
     const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.purchaseReceipt.findFirst({
+        where: { companyId, idempotencyKey },
+        include: { lines: true },
+      });
+      if (existing) {
+        const receiptLine = existing.lines.length === 1 ? existing.lines[0] : null;
+        const sameRequest = existing.purchaseOrderId === orderId
+          && existing.actorId === actorId
+          && existing.reference === reference
+          && receiptLine?.purchaseOrderLineId === purchaseOrderLineId
+          && receiptLine.locationId === locationId
+          && receiptLine.quantity.toString() === received.text;
+        if (!sameRequest || !receiptLine) {
+          throw new ApiError(409, 'idempotencyKey was already used for a different receipt.');
+        }
+        const [stockMovement, purchaseOrder] = await Promise.all([
+          tx.stockMovement.findUnique({ where: { id: receiptLine.stockMovementId } }),
+          tx.purchaseOrder.findFirst({
+            where: { id: orderId, companyId },
+            include: { lines: { orderBy: { id: 'asc' } } },
+          }),
+        ]);
+        if (!stockMovement || !purchaseOrder) throw new ApiError(404, 'The original receipt could not be found.');
+        return { receipt: existing, stockMovement, purchaseOrder, replayed: true };
+      }
+
       const order = await tx.purchaseOrder.findFirst({
         where: { id: orderId, companyId },
         include: { lines: true },
@@ -205,6 +292,14 @@ router.post('/purchase-orders/:id/receipts', async (req, res) => {
       });
       if (!location) throw new ApiError(400, 'Location must belong to the purchase order site.');
 
+      const item = await tx.itemVariant.findFirst({
+        where: { id: line.itemVariantId, companyId, isActive: true },
+        select: { id: true, baseUnit: true },
+      });
+      if (!item) throw new ApiError(400, 'The purchase order item is no longer active.');
+      const conversion = await currentConversion(tx, companyId, item.id, line.unit, item.baseUnit);
+      const normalized = resolveBaseQuantity(received, line.unit, item.baseUnit, conversion);
+
       const ordered = decimalToScaled(line.orderedQuantity, 'ordered quantity').scaled;
       const alreadyReceived = decimalToScaled(line.receivedQuantity, 'received quantity', true).scaled;
       const remaining = ordered - alreadyReceived;
@@ -231,7 +326,7 @@ router.post('/purchase-orders/:id/receipts', async (req, res) => {
       }
 
       const receipt = await tx.purchaseReceipt.create({
-        data: { companyId, purchaseOrderId: order.id, actorId, reference },
+        data: { companyId, purchaseOrderId: order.id, actorId, reference, idempotencyKey },
       });
       const movement = await tx.stockMovement.create({
         data: {
@@ -243,6 +338,11 @@ router.post('/purchase-orders/:id/receipts', async (req, res) => {
           movementType: 'RECEIPT',
           quantity: received.text,
           unit: line.unit,
+          baseQuantity: normalized.baseQuantity,
+          baseUnit: normalized.baseUnit,
+          conversionFactor: normalized.conversionFactor,
+          unitConversionId: normalized.unitConversionId,
+          idempotencyKey: `receiving:${idempotencyKey}`,
           reference: `PO ${order.orderNumber} / Receipt ${receipt.id}${reference ? ` / ${reference}` : ''}`,
         },
       });
@@ -276,10 +376,10 @@ router.post('/purchase-orders/:id/receipts', async (req, res) => {
         include: { lines: { orderBy: { id: 'asc' } } },
       });
 
-      return { receipt, stockMovement: movement, purchaseOrder: updatedOrder };
-    });
+      return { receipt, stockMovement: movement, purchaseOrder: updatedOrder, replayed: false };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
-    return res.status(201).json({
+    return res.status(result.replayed ? 200 : 201).json({
       ...result,
       purchaseOrder: withOpenQuantities(result.purchaseOrder),
     });
