@@ -2,8 +2,10 @@
 import { Router } from 'express';
 import { Prisma } from '../generated/prisma/client.js';
 import { prisma } from '../lib/prisma.js';
+import { authenticate, type AuthenticatedRequest } from '../lib/auth.js';
 
 const router = Router();
+router.use(authenticate);
 
 class ApiError extends Error {
   constructor(
@@ -75,12 +77,16 @@ async function getSystemQuantity(
       siteId,
       locationId,
       itemVariantId,
-      unit,
+      baseUnit: unit,
     },
-    _sum: { quantity: true },
+    _sum: { baseQuantity: true },
   });
 
-  return result._sum.quantity ?? new Prisma.Decimal(0);
+  return result._sum.baseQuantity ?? new Prisma.Decimal(0);
+}
+
+function authIdentity(req: AuthenticatedRequest) {
+  return { companyId: req.auth!.companyId, actorId: req.auth!.staffId };
 }
 
 // Create a physical stock count.
@@ -88,11 +94,10 @@ router.post('/stock-counts', async (req, res) => {
   try {
     const body = req.body ?? {};
 
-    const companyId = requiredString(body.companyId, 'companyId');
+    const { companyId, actorId } = authIdentity(req as AuthenticatedRequest);
     const siteId = requiredString(body.siteId, 'siteId');
     const locationId = requiredString(body.locationId, 'locationId');
     const itemVariantId = requiredString(body.itemVariantId, 'itemVariantId');
-    const actorId = requiredString(body.actorId, 'actorId');
     const countedQuantity = parseQuantity(body.countedQuantity);
 
     const result = await prisma.$transaction(
@@ -186,8 +191,7 @@ router.post('/stock-counts/:id/approve', async (req, res) => {
   try {
     const body = req.body ?? {};
 
-    const companyId = requiredString(body.companyId, 'companyId');
-    const approverId = requiredString(body.approverId, 'approverId');
+    const { companyId, actorId: approverId } = authIdentity(req as AuthenticatedRequest);
     const countId = requiredString(req.params.id, 'count id');
 
     const result = await prisma.$transaction(
@@ -242,6 +246,11 @@ router.post('/stock-counts/:id/approve', async (req, res) => {
             movementType: 'ADJUSTMENT',
             quantity: count.difference,
             unit: count.unit,
+            baseQuantity: count.difference,
+            baseUnit: count.unit,
+            conversionFactor: '1',
+            unitConversionId: null,
+            idempotencyKey: `stock-count:${count.id}`,
             reference: `Stock count ${count.id}`,
           },
         });
