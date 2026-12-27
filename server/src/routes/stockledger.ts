@@ -1,8 +1,11 @@
 
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
+import { authenticate, type AuthenticatedRequest } from '../lib/auth.js';
 
 const router = Router();
+router.use(authenticate);
+const DECIMAL_SCALE = 1_000_000_000_000n;
 
 const allowedMovementTypes = [
   'RECEIPT',
@@ -13,22 +16,103 @@ const allowedMovementTypes = [
   'ADJUSTMENT',
   'REGRADE',
   'APPROVED_WRITE_OFF',
+  'OPENING_STOCK',
 ] as const;
+
+function parseDecimal(value: unknown): { text: string; scaled: bigint } | null {
+  const text = String(value ?? '').trim();
+  if (!/^-?\d+(?:\.\d{1,12})?$/.test(text)) return null;
+  const negative = text.startsWith('-');
+  const unsignedText = negative ? text.slice(1) : text;
+  const [wholeText, fractionText = ''] = unsignedText.split('.');
+  const whole = wholeText.replace(/^0+(?=\d)/, '');
+  if (whole.length > 12) return null;
+  let scaled = BigInt(whole) * DECIMAL_SCALE + BigInt(fractionText.padEnd(12, '0'));
+  if (negative) scaled = -scaled;
+  return { text: formatDecimal(scaled), scaled };
+}
+
+function formatDecimal(value: bigint): string {
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
+  const whole = absolute / DECIMAL_SCALE;
+  const fraction = (absolute % DECIMAL_SCALE).toString().padStart(12, '0').replace(/0+$/, '');
+  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+function multiplyDecimals(quantity: bigint, factor: bigint): bigint {
+  const product = quantity * factor;
+  const negative = product < 0n;
+  const absolute = negative ? -product : product;
+  const rounded = (absolute + DECIMAL_SCALE / 2n) / DECIMAL_SCALE;
+  return negative ? -rounded : rounded;
+}
+
+function matchesExistingMovement(
+  movement: {
+    siteId: string;
+    locationId: string;
+    itemVariantId: string;
+    actorId: string;
+    movementType: string;
+    quantity: { toString(): string };
+    unit: string;
+    baseQuantity: { toString(): string };
+    baseUnit: string;
+    reference: string | null;
+  },
+  expected: {
+    siteId: string;
+    locationId: string;
+    itemVariantId: string;
+    actorId: string;
+    movementType: string;
+    quantity: string;
+    unit: string;
+    baseQuantity: string;
+    baseUnit: string;
+    reference: string | null;
+  },
+) {
+  return movement.siteId === expected.siteId
+    && movement.locationId === expected.locationId
+    && movement.itemVariantId === expected.itemVariantId
+    && movement.actorId === expected.actorId
+    && movement.movementType === expected.movementType
+    && movement.quantity.toString() === expected.quantity
+    && movement.unit.toUpperCase() === expected.unit.toUpperCase()
+    && movement.baseQuantity.toString() === expected.baseQuantity
+    && movement.baseUnit.toUpperCase() === expected.baseUnit.toUpperCase()
+    && movement.reference === expected.reference;
+}
 
 // Create an append-only stock movement
 router.post('/stock-movements', async (req, res) => {
+  let expectedMovement: {
+    siteId: string;
+    locationId: string;
+    itemVariantId: string;
+    actorId: string;
+    movementType: string;
+    quantity: string;
+    unit: string;
+    baseQuantity: string;
+    baseUnit: string;
+    reference: string | null;
+  } | null = null;
   try {
+    const auth = (req as AuthenticatedRequest).auth!;
     const {
-      companyId,
       siteId,
       locationId,
       itemVariantId,
-      actorId,
       movementType,
       quantity,
       unit,
       reference,
+      idempotencyKey,
     } = req.body ?? {};
+    const { companyId, staffId: actorId } = auth;
 
     const required = [
       companyId,
@@ -61,16 +145,18 @@ router.post('/stock-movements', async (req, res) => {
     }
 
     const unitText = unit.trim();
-
-    const quantityText = String(quantity ?? '').trim();
-
-    if (
-      !/^-?\d+(\.\d{1,12})?$/.test(quantityText) ||
-      !Number.isFinite(Number(quantityText)) ||
-      Number(quantityText) === 0
-    ) {
+    const parsedQuantity = parseDecimal(quantity);
+    if (!parsedQuantity || parsedQuantity.scaled === 0n) {
       return res.status(400).json({
         error: 'Quantity must be a non-zero decimal with at most 12 decimal places.',
+      });
+    }
+    const quantityText = parsedQuantity.text;
+    const idempotencyKeyText =
+      typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+    if (movementTypeText === 'OPENING_STOCK' && !idempotencyKeyText) {
+      return res.status(400).json({
+        error: 'idempotencyKey is required for opening-stock movements.',
       });
     }
 
@@ -82,6 +168,7 @@ router.post('/stock-movements', async (req, res) => {
       },
       select: {
         id: true,
+        baseUnit: true,
       },
     });
 
@@ -89,6 +176,70 @@ router.post('/stock-movements', async (req, res) => {
       return res.status(400).json({
         error: 'Item variant not found.',
       });
+    }
+
+    const baseUnit = item.baseUnit.trim();
+    let conversionFactor = '1';
+    let unitConversionId: string | null = null;
+    let baseQuantityScaled = parsedQuantity.scaled;
+    if (unitText.toUpperCase() !== baseUnit.toUpperCase()) {
+      const conversions = await prisma.unitConversion.findMany({
+        where: {
+          companyId,
+          itemVariantId,
+          isActive: true,
+          effectiveFrom: { lte: new Date() },
+        },
+        orderBy: { effectiveFrom: 'desc' },
+      });
+      const conversion = conversions.find((candidate) =>
+        candidate.fromUnit.trim().toUpperCase() === unitText.toUpperCase()
+        && candidate.toUnit.trim().toUpperCase() === baseUnit.toUpperCase(),
+      );
+      if (!conversion) {
+        return res.status(400).json({
+          error: 'Movement unit must match the item base unit or an active approved conversion.',
+        });
+      }
+      const parsedFactor = parseDecimal(conversion.factor.toString());
+      if (!parsedFactor || parsedFactor.scaled <= 0n) {
+        return res.status(400).json({ error: 'The item unit conversion is invalid.' });
+      }
+      conversionFactor = parsedFactor.text;
+      unitConversionId = conversion.id;
+      baseQuantityScaled = multiplyDecimals(parsedQuantity.scaled, parsedFactor.scaled);
+      if (baseQuantityScaled === 0n) {
+        return res.status(400).json({ error: 'Converted base quantity is below supported precision.' });
+      }
+    }
+
+    const baseQuantity = formatDecimal(baseQuantityScaled);
+    const currentRequest = {
+      siteId,
+      locationId,
+      itemVariantId,
+      actorId,
+      movementType: movementTypeText,
+      quantity: quantityText,
+      unit: unitText,
+      baseQuantity,
+      baseUnit,
+      reference: typeof reference === 'string' ? reference.trim() || null : null,
+    };
+    expectedMovement = currentRequest;
+
+    if (idempotencyKeyText) {
+      const existing = await prisma.stockMovement.findFirst({
+        where: { companyId, idempotencyKey: idempotencyKeyText },
+      });
+      if (existing) {
+        if (!matchesExistingMovement(existing, currentRequest)) {
+          return res.status(409).json({
+            error: 'idempotencyKey was already used for a different movement.',
+          });
+        }
+        return res.status(200).json(existing);
+      }
     }
 
     // Verify active staff actor
@@ -124,7 +275,7 @@ router.post('/stock-movements', async (req, res) => {
     }
 
     // Create immutable ledger entry
-    const movement = await prisma.stockMovement.create({
+    const movement = await prisma.$transaction((tx) => tx.stockMovement.create({
       data: {
         companyId,
         siteId,
@@ -134,12 +285,14 @@ router.post('/stock-movements', async (req, res) => {
         movementType: movementTypeText,
         quantity: quantityText,
         unit: unitText,
-        reference:
-          typeof reference === 'string'
-            ? reference.trim() || null
-            : null,
+        baseQuantity,
+        baseUnit,
+        conversionFactor,
+        unitConversionId,
+        idempotencyKey: idempotencyKeyText || null,
+        reference: currentRequest.reference,
       },
-    });
+    }));
 
     return res.status(201).json(movement);
   } catch (error) {
@@ -156,6 +309,31 @@ router.post('/stock-movements', async (req, res) => {
       });
     }
 
+    if (
+      code === 'P2002'
+      && expectedMovement
+      && typeof req.body?.idempotencyKey === 'string'
+    ) {
+      const companyId = (req as AuthenticatedRequest).auth?.companyId ?? '';
+      const idempotencyKey = req.body.idempotencyKey.trim();
+      const existing = await prisma.stockMovement.findFirst({
+        where: { companyId, idempotencyKey },
+      });
+      if (existing) {
+        if (matchesExistingMovement(existing, expectedMovement)) {
+          return res.status(200).json(existing);
+        }
+        return res.status(409).json({ error: 'idempotencyKey was already used for a different movement.' });
+      }
+    }
+
+    if (code === 'P2004'
+      || (error instanceof Error && error.message.includes('Insufficient available stock'))) {
+      return res.status(409).json({
+        error: 'The movement violates a stock ledger rule, including the available stock balance.',
+      });
+    }
+
     console.error('Stock movement error:', error);
 
     return res.status(500).json({
@@ -167,16 +345,7 @@ router.post('/stock-movements', async (req, res) => {
 // Read stock ledger
 router.get('/stock-movements', async (req, res) => {
   try {
-    const companyId =
-      typeof req.query.companyId === 'string'
-        ? req.query.companyId
-        : '';
-
-    if (!companyId) {
-      return res.status(400).json({
-        error: 'companyId is required.',
-      });
-    }
+    const companyId = (req as AuthenticatedRequest).auth!.companyId;
 
     const siteId =
       typeof req.query.siteId === 'string'
@@ -219,10 +388,7 @@ router.get('/stock-movements', async (req, res) => {
 // Calculate stock-on-hand separately for each unit
 router.get('/stock-on-hand', async (req, res) => {
   try {
-    const companyId =
-      typeof req.query.companyId === 'string'
-        ? req.query.companyId
-        : '';
+    const companyId = (req as AuthenticatedRequest).auth!.companyId;
 
     const itemVariantId =
       typeof req.query.itemVariantId === 'string'
@@ -234,9 +400,9 @@ router.get('/stock-on-hand', async (req, res) => {
         ? req.query.locationId
         : '';
 
-    if (!companyId || !itemVariantId || !locationId) {
+    if (!itemVariantId || !locationId) {
       return res.status(400).json({
-        error: 'companyId, itemVariantId and locationId are required.',
+        error: 'itemVariantId and locationId are required.',
       });
     }
 
@@ -246,16 +412,14 @@ router.get('/stock-on-hand', async (req, res) => {
         : undefined;
 
     const balances = await prisma.stockMovement.groupBy({
-      by: ['unit'],
+      by: ['baseUnit'],
       where: {
         companyId,
         itemVariantId,
         locationId,
         ...(siteId ? { siteId } : {}),
       },
-      _sum: {
-        quantity: true,
-      },
+      _sum: { baseQuantity: true },
     });
 
     return res.json({
@@ -263,8 +427,8 @@ router.get('/stock-on-hand', async (req, res) => {
       itemVariantId,
       locationId,
       balances: balances.map(row => ({
-        unit: row.unit,
-        quantity: row._sum.quantity?.toString() ?? '0',
+        unit: row.baseUnit,
+        quantity: row._sum.baseQuantity?.toString() ?? '0',
       })),
     });
   } catch (error) {

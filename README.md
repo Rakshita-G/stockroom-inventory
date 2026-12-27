@@ -186,6 +186,33 @@ Item variants use a composite unique constraint:
 - [x] Temporary test data rolled back
 - [x] TypeScript build passed
 
+### Authentication and Stock Ledger
+
+The API authenticates staff with a company ID, employee code and password.
+It returns an eight-hour bearer token. Ledger routes derive the company and
+actor from the signed token, so request-body company and actor IDs do not grant
+access to another company's data.
+
+Set `JWT_SECRET` in `server/.env` to a random value of at least 32 bytes before
+using login or ledger routes. Do not commit `.env` or share this secret.
+Existing staff rows have no password until an administrator sets one:
+
+```powershell
+cd server
+npm.cmd run staff:set-password -- <company-id> <employee-code>
+```
+
+The command asks for a password and stores only a scrypt hash. Password input
+is visible in the terminal. Login is `POST /api/auth/login` with
+`{ "companyId": "...", "employeeCode": "...", "password": "..." }`.
+Send the returned token as `Authorization: Bearer <accessToken>` for stock
+ledger endpoints.
+
+Stock movements normalize to the item's base unit. The database rejects
+unapproved conversions, negative balances under concurrent writes, and any
+update or deletion of ledger rows. Opening-stock requests must include a
+stable `idempotencyKey` so retries do not add stock twice.
+
 ### Known Security Issues
 
 Prisma 6.19.3 currently reports four high-severity
@@ -225,9 +252,6 @@ The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prism
 
 ## Pending Integration
 
-- Authentication must identify the signed-in staff member.
-- API authorization must enforce staff site assignments.
-- Stock movement actors must be derived from authenticated identity, not request-body values.
 - Client-specific unit conversion tests remain pending confirmation of conversion factors.
 - Existing staff records, if present, require an employee-code backfill before applying the new migration.
 ## Unit Conversion History and Database Constraints
