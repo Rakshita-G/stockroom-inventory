@@ -197,6 +197,13 @@ test('rejects unknown movement types and units without an approved conversion', 
 
     const badUnit = await createMovement(fixture, { unit: 'BOX' });
     assert.equal(badUnit.status, 400);
+
+    const negativeOpening = await createMovement(fixture, {
+      movementType: 'OPENING_STOCK',
+      quantity: '-1',
+      idempotencyKey: `opening:${randomUUID()}:negative`,
+    });
+    assert.equal(negativeOpening.status, 400);
   } finally {
     await fixture.cleanup();
   }
@@ -311,6 +318,14 @@ test('database trigger blocks direct stock movement updates and deletes', async 
     });
     const movement = await response.json() as { id: string };
     assert.equal(response.status, 201);
+
+    const truncateTrigger = await prisma.$queryRaw<Array<{ tgname: string }>>`
+      SELECT tgname FROM pg_trigger
+      WHERE tgrelid = 'stock_movements'::regclass
+        AND tgname = 'stock_movements_no_truncate'
+        AND NOT tgisinternal
+    `;
+    assert.equal(truncateTrigger.length, 1);
 
     await assert.rejects(() => prisma.stockMovement.update({
       where: { id: movement.id },

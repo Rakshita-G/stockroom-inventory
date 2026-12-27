@@ -126,6 +126,10 @@ CREATE TRIGGER "stock_movements_append_only"
 BEFORE UPDATE OR DELETE ON "stock_movements"
 FOR EACH ROW EXECUTE FUNCTION "reject_stock_movement_mutation"();
 
+CREATE TRIGGER "stock_movements_no_truncate"
+BEFORE TRUNCATE ON "stock_movements"
+FOR EACH STATEMENT EXECUTE FUNCTION "reject_stock_movement_mutation"();
+
 -- Serialize balance checks for the same company, item, site, location and unit.
 -- The trigger protects concurrent requests and writes made outside the API.
 CREATE OR REPLACE FUNCTION "enforce_nonnegative_stock_balance"()

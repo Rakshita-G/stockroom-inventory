@@ -151,6 +151,10 @@ router.post('/stock-movements', async (req, res) => {
         error: 'Quantity must be a non-zero decimal with at most 12 decimal places.',
       });
     }
+    if (['RECEIPT', 'TRANSFER_RECEIPT', 'OPENING_STOCK'].includes(movementTypeText)
+      && parsedQuantity.scaled < 0n) {
+      return res.status(400).json({ error: `${movementTypeText} quantity must be positive.` });
+    }
     const quantityText = parsedQuantity.text;
     const idempotencyKeyText =
       typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
@@ -165,6 +169,7 @@ router.post('/stock-movements', async (req, res) => {
       where: {
         id: itemVariantId,
         companyId,
+        isActive: true,
       },
       select: {
         id: true,
