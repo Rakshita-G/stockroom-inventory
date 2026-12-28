@@ -30,13 +30,13 @@ after(async () => {
   await prisma.$disconnect();
 });
 
-async function fixture(baseUnit = 'BOX') {
+async function fixture(baseUnit = 'BOX', workerRoleName = 'Yard Supervisor') {
   const companyId = randomUUID();
   const company = await prisma.company.create({ data: { id: companyId, name: 'Synthetic regrade test' } });
   const site = await prisma.site.create({ data: { companyId, name: 'Test yard', code: 'YARD', isCuttingYard: false } });
   const location = await prisma.location.create({ data: { companyId, siteId: site.id, name: 'Cut rack', code: 'RACK' } });
   const role = await prisma.staffRole.create({ data: { companyId, name: 'Administrator' } });
-  const workerRole = await prisma.staffRole.create({ data: { companyId, name: 'Yard Supervisor' } });
+  const workerRole = await prisma.staffRole.create({ data: { companyId, name: workerRoleName } });
   const admin = await prisma.staff.create({ data: { companyId, roleId: role.id, name: 'Test admin', employeeCode: 'ADMIN' } });
   const worker = await prisma.staff.create({ data: { companyId, roleId: workerRole.id, name: 'Test worker', employeeCode: 'WORKER' } });
   await prisma.staffSite.create({ data: { companyId, staffId: admin.id, siteId: site.id } });
@@ -103,7 +103,13 @@ async function verified(f: F, quantity = '100', unitCost = '100') {
 function payload(costEvidenceId: string, quantity: string, targetGrade = 'SECONDS', reason = 'BREAKAGE') {
   return { costEvidenceId, quantity, targetGrade, reason, idempotencyKey: randomUUID() };
 }
-type Regrade = { id: string; status: string; requiresAdminApproval: boolean; originalCost: string; replayed: boolean; movements: { grade: string; baseQuantity: string }[] };
+type Regrade = { id: string; status: string; requiresAdminApproval?: boolean; originalCost?: string; replayed: boolean; movements: { grade: string; baseQuantity: string }[] };
+type AuthorizedRegrade = Regrade & { originalCost: string; requiresAdminApproval: boolean; costEvidence: { unitCost: string; sourceReference: string } };
+async function adminRequests(f: F) {
+  const r = await get('/regrade-requests', f.adminToken);
+  assert.equal(r.status, 200, await r.clone().text());
+  return await r.json() as AuthorizedRegrade[];
+}
 async function request(f: F, body: ReturnType<typeof payload>, expected = 201) {
   const r = await post('/regrade-requests', f.token, body);
   assert.equal(r.status, expected, await r.clone().text());
@@ -119,7 +125,7 @@ async function balance(f: F, grade: 'GOOD' | 'SECONDS' | 'SCRAP') {
 type Statement = { company: { id: string; name: string }; sites: { id: string; name: string; code: string }[]; rows: { grade: string; quantity: string; costValue: string | null; originalCost: string | null; approvedBy: string | null; valuationStatus: string; siteId: string }[];
   totalsBySite: { knownCostValue: string; valuationComplete: boolean }[] };
 async function statement(f: F, suffix = '') {
-  const r = await get('/seconds-scrap-statement' + suffix, f.token);
+  const r = await get('/seconds-scrap-statement' + suffix, f.adminToken);
   assert.equal(r.status, 200, await r.clone().text());
   return await r.json() as Statement;
 }
@@ -132,8 +138,11 @@ test('a regrade at exactly 20 boxes and Rs 10000 posts both legs and seconds hav
     const b = payload(cost, '20');
     const r = await request(f, b);
     assert.equal(r.status, 'POSTED');
-    assert.equal(r.requiresAdminApproval, false);
-    assert.equal(r.originalCost, '10000');
+    assert.equal(r.requiresAdminApproval, undefined);
+    assert.equal(r.originalCost, undefined);
+    const adminRecord = (await adminRequests(f)).find(x => x.id === r.id);
+    assert.equal(adminRecord?.requiresAdminApproval, false);
+    assert.equal(adminRecord?.originalCost, '10000');
     assert.equal(r.movements.length, 2);
     assert.equal(await balance(f, 'GOOD'), '30');
     assert.equal(await balance(f, 'SECONDS'), '20');
@@ -203,7 +212,7 @@ test('invalid reason, unverified cost, foreign references and generic regrade ar
     assert.equal(scopedReport.company.id, f.companyId);
     assert.equal(scopedReport.sites.some(site => site.id === other.siteId), false);
     assert.equal(scopedReport.rows.some(row => row.siteId === other.siteId), false);
-    assert.equal((await get('/seconds-scrap-statement?siteId=' + other.siteId, f.token)).status, 403);
+    assert.equal((await get('/seconds-scrap-statement?siteId=' + other.siteId, f.adminToken)).status, 403);
   } finally { await f.cleanup(); await other.cleanup(); }
 });
 
@@ -255,3 +264,130 @@ test('concurrent approvals never create more than two ledger movements per reque
     assert.equal(await balance(f, 'SCRAP'), '21');
   } finally { await f.cleanup(); }
 });
+
+// These synthetic tests intentionally exercise the same operational endpoints
+// under distinct roles, including retry responses and pending-to-posted changes.
+const privateFields = new Set([
+  'originalCost', 'unitCost', 'costEvidence', 'sourceReference', 'costValue',
+  'knownCostValue', 'verifiedQuantity', 'requiresAdminApproval', 'fingerprint',
+  'totalsBySite',
+]);
+function assertNoCost(value: unknown) {
+  if (Array.isArray(value)) {
+    value.forEach(assertNoCost);
+  } else if (typeof value === 'object' && value !== null) {
+    for (const [key, nested] of Object.entries(value)) {
+      assert.equal(privateFields.has(key), false, 'Private field exposed: ' + key);
+      assertNoCost(nested);
+    }
+  }
+}
+function assertNoStore(r: Awaited<ReturnType<typeof get>>) {
+  assert.match(r.headers.get('cache-control') ?? '', /no-store/i);
+}
+for (const roleName of ['Yard Supervisor', 'Showroom Manager', 'Showroom Staff']) {
+  test(roleName + ' cannot access receipt costs or monetary reports, including regrade retries', async () => {
+    const f = await fixture('BOX', roleName);
+    try {
+      await opening(f, '50');
+      const cost = await verified(f, '50', '620');
+      const deniedReport = await get('/seconds-scrap-statement', f.token);
+      assert.equal(deniedReport.status, 403);
+      assertNoStore(deniedReport);
+      assertNoCost(await deniedReport.json());
+      const deniedEvidence = await evidence(f, '50', '620', f.token);
+      assert.equal(deniedEvidence.status, 403);
+      assertNoCost(await deniedEvidence.json());
+
+      // A receipt-value threshold sends this request to admin approval,
+      // without disclosing the receipt cost or threshold flag to the worker.
+      const b = payload(cost, '17');
+      const first = await post('/regrade-requests', f.token, b);
+      assert.equal(first.status, 201, await first.clone().text());
+      assertNoStore(first);
+      const pending = await first.json() as Regrade;
+      assert.equal(pending.status, 'PENDING_APPROVAL');
+      assertNoCost(pending);
+
+      const retry = await request(f, b, 200);
+      assert.equal(retry.replayed, true);
+      assertNoCost(retry);
+      const list = await get('/regrade-requests?siteId=' + f.siteId, f.token);
+      assert.equal(list.status, 200, await list.clone().text());
+      assertNoStore(list);
+      const visible = await list.json() as Regrade[];
+      assert.ok(visible.some(r => r.id === pending.id));
+      assertNoCost(visible);
+      assert.equal((await approve(f, pending.id, f.token)).status, 403);
+
+      const adminList = await adminRequests(f);
+      const adminRecord = adminList.find(r => r.id === pending.id);
+      assert.equal(adminRecord?.originalCost, '10540');
+      assert.equal(adminRecord?.costEvidence.unitCost, '620');
+      assert.match(adminRecord?.costEvidence.sourceReference ?? '', /^SYNTHETIC-RECEIPT-/);
+      const approved = await approve(f, pending.id);
+      assert.equal(approved.status, 200, await approved.clone().text());
+      assertNoStore(approved);
+      assert.equal((await approved.json() as AuthorizedRegrade).originalCost, '10540');
+      const posted = await request(f, b, 200);
+      assert.equal(posted.status, 'POSTED');
+      assert.equal(posted.movements.length, 2);
+      assertNoCost(posted);
+      const after = await get('/regrade-requests', f.token);
+      assert.equal(after.status, 200);
+      assertNoCost(await after.json());
+      const deniedAfter = await get('/seconds-scrap-statement?siteId=' + f.siteId, f.token);
+      assert.equal(deniedAfter.status, 403);
+      assertNoCost(await deniedAfter.json());
+
+      // The two supervisor roles also have the existing immediate-post path.
+      if (roleName !== 'Showroom Staff') {
+        const immediate = await request(f, payload(cost, '1', 'SCRAP'));
+        assert.equal(immediate.status, 'POSTED');
+        assert.equal(immediate.movements.length, 2);
+        assertNoCost(immediate);
+      }
+      const reportResponse = await get('/seconds-scrap-statement?siteId=' + f.siteId, f.adminToken);
+      assert.equal(reportResponse.status, 200, await reportResponse.clone().text());
+      assertNoStore(reportResponse);
+      const report = await reportResponse.json() as Statement;
+      assert.equal(report.company.id, f.companyId);
+      const seconds = report.rows.find(row => row.grade === 'SECONDS');
+      assert.equal(seconds?.quantity, '17');
+      assert.equal(seconds?.originalCost, '10540');
+      assert.equal(seconds?.costValue, '5270');
+    } finally { await f.cleanup(); }
+  });
+}
+for (const roleName of ['Accounts', 'Viewer', 'Purchase']) {
+  test(roleName + ' cost access remains denied until client authorization', async () => {
+    const f = await fixture('BOX', roleName);
+    try {
+      await opening(f, '20');
+      const b = payload(await verified(f, '20', '620'), '2');
+      const created = await post('/regrade-requests', f.adminToken, b);
+      assert.equal(created.status, 201, await created.clone().text());
+      const record = await created.json() as AuthorizedRegrade;
+      assert.equal(record.originalCost, '1240');
+      assert.equal((await evidence(f, '20', '620', f.token)).status, 403);
+      const denied = await get('/seconds-scrap-statement', f.token);
+      assert.equal(denied.status, 403);
+      assertNoStore(denied);
+      assertNoCost(await denied.json());
+      const list = await get('/regrade-requests', f.token);
+      assert.equal(list.status, 200);
+      const visible = await list.json() as Regrade[];
+      assert.ok(visible.some(row => row.id === record.id));
+      assertNoCost(visible);
+      assert.equal((await approve(f, record.id, f.token)).status, 403);
+
+      // Even an administrator cannot request an unassigned site in their
+      // own company, in addition to the existing foreign-company test.
+      const unassigned = await prisma.site.create({ data: {
+        companyId: f.companyId, code: 'UNASSIGNED', name: 'Unassigned site', isCuttingYard: false,
+      } });
+      assert.equal((await get('/seconds-scrap-statement?siteId=' + unassigned.id, f.adminToken)).status, 403);
+      assert.equal((await get('/regrade-requests?siteId=' + unassigned.id, f.adminToken)).status, 403);
+    } finally { await f.cleanup(); }
+  });
+}
