@@ -167,6 +167,10 @@ router.post('/stock-movements', async (req, res) => {
       });
     }
 
+    if (movementTypeText === 'TRANSFER_DISPATCH' || movementTypeText === 'TRANSFER_RECEIPT') {
+      return res.status(400).json({ error: 'Transfer movements must use the transfer workflow.' });
+    }
+
     // Regrading needs paired, approved movements; never accept a standalone
     // REGRADE entry through this generic endpoint.
     if (movementTypeText === 'REGRADE') {

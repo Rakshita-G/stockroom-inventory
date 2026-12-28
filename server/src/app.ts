@@ -7,6 +7,7 @@ import countsRouter from './routes/counts.js';
 import offcutsRouter from './routes/offcuts.js';
 import regradesRouter from './routes/regrades.js';
 import liveStockRouter from './routes/liveStock.js';
+import transfersRouter from './routes/transfers.js';
 
 export const app = express();
 
@@ -25,3 +26,4 @@ app.use('/api', countsRouter);
 app.use('/api', offcutsRouter);
 
 app.use('/api', regradesRouter);
+app.use('/api', transfersRouter);
