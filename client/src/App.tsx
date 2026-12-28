@@ -9,11 +9,15 @@ const LiveStock = lazy(() => import('./LiveStock'))
 const Statement = lazy(() => import('./SecondsScrapStatement'))
 const Receiving = lazy(() => import('./workspace/Receiving'))
 const Counts = lazy(() => import('./workspace/Counts'))
+const Cutting = lazy(() => import('./workspace/Cutting'))
+const Regrading = lazy(() => import('./workspace/Regrading'))
 const routes = [
   { path: '/', title: 'Overview', icon: '⌂' },
   { path: '/live-stock', title: 'Live stock', icon: '▤' },
   { path: '/purchase-receiving', title: 'Purchase receiving', icon: '⇄' },
   { path: '/stock-counts', title: 'Stock counts', icon: '✓' },
+  { path: '/cutting-offcuts', title: 'Cutting & offcuts', icon: '✂︎' },
+  { path: '/stock-regrading', title: 'Stock regrading', icon: '◫' },
   { path: '/seconds-scrap-statement', title: 'Seconds & scrap', icon: '▧', restricted: true },
 ]
 function locationPath() { return window.location.pathname.replace(/\/$/, '') || '/' }
@@ -72,6 +76,8 @@ function Overview({ session, navigate }: { session: Session; navigate: (e: Mouse
     { path: '/live-stock', title: 'Live stock', icon: '▤', description: 'Search stock by site and item. View real-time balances and recent ledger movements.' },
     { path: '/purchase-receiving', title: 'Purchase receiving', icon: '⇄', description: 'Create purchase orders and record partial or full receipts against ordered quantities.' },
     { path: '/stock-counts', title: 'Stock counts', icon: '✓', description: 'Record physical stock by grade and review discrepancies before adjustments.' },
+    { path: '/cutting-offcuts', title: 'Cutting & offcuts', icon: '✂︎', description: 'Cut full pieces, track individual remainders, count and issue usable offcuts.' },
+    { path: '/stock-regrading', title: 'Stock regrading', icon: '◫', description: 'Record documented grade changes and review pending approvals.' },
     ...(catalog.canPost ? [{ path: '/seconds-scrap-statement', title: 'Seconds & scrap statement', icon: '▧', description: 'Review documented valuations and print the authorized statement.' }] : []),
   ]
   return <div className="sw-page">
@@ -90,7 +96,7 @@ function Overview({ session, navigate }: { session: Session; navigate: (e: Mouse
       <span className="sw-module-icon" aria-hidden="true">{card.icon}</span><h3>{card.title}</h3><p>{card.description}</p><strong>Open workspace <span aria-hidden="true">→</span></strong>
     </a>)}</div>
     <section className="sw-panel sw-remaining">
-      <h2>Other workflows</h2><p>Excel importing, cutting and offcut operations, and regrading have backend logic. Their management screens are not yet connected in this frontend release.</p>
+      <h2>Other workflows</h2><p>Excel importing and any unfinished transfer workflows still need dedicated frontend screens.</p>
     </section>
   </div>
 }
@@ -123,6 +129,8 @@ export default function App() {
   else if (path === '/live-stock') content = <LiveStock sharedSession={session} onSignOut={signOut} />
   else if (path === '/purchase-receiving') content = <Receiving session={session} onExpired={expired} />
   else if (path === '/stock-counts') content = <Counts session={session} onExpired={expired} />
+  else if (path === '/cutting-offcuts') content = <Cutting session={session} onExpired={expired} />
+  else if (path === '/stock-regrading') content = <Regrading session={session} onExpired={expired} />
   else if (path === '/seconds-scrap-statement' && session.catalog.canPost) content = <Statement sharedSession={{ token: session.token, companyId: session.catalog.company.id }} onSignOut={expired} />
   else content = <div className="sw-page"><h1>{active ? 'Access restricted' : 'Page not found'}</h1><p>{active ? 'This report requires an authorized administrator account.' : 'Choose an available workflow from the navigation.'}</p><a href="/" onClick={e => navigate(e, '/')}>Back to overview</a></div>
   return <div className="sw-shell sw-layout">

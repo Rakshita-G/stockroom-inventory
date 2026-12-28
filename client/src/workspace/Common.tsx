@@ -6,7 +6,7 @@ export function Message({ error, notice }: { error?: string; notice?: string }) 
   return <>{error && <p className="sw-message sw-error" role="alert">{error}</p>}{notice && <p className="sw-message sw-success" role="status">{notice}</p>}</>
 }
 export function Status({ value }: { value: string }) {
-  const color = ['RECEIVED', 'APPROVED', 'NO_DIFFERENCE'].includes(value) ? 'green' : ['PENDING', 'PARTIALLY_RECEIVED'].includes(value) ? 'amber' : 'neutral'
+  const color = ['RECEIVED', 'APPROVED', 'NO_DIFFERENCE', 'POSTED', 'ENABLED'].includes(value) ? 'green' : ['PENDING', 'PARTIALLY_RECEIVED', 'PENDING_APPROVAL', 'NOT_ENABLED'].includes(value) ? 'amber' : 'neutral'
   return <span className={'sw-status sw-' + color}>{value.replace(/_/g, ' ')}</span>
 }
 export function Pagination({ page, total, pageSize, change }: { page: number; total: number; pageSize: number; change: (n: number) => void }) {

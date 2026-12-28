@@ -293,3 +293,75 @@ test('no-cut profile or insufficient GOOD stock blocks cutting; concurrent reque
     assert.equal(available.offcuts.length, 1);
   } finally { await f.cleanup(); }
 });
+
+test('cutting workspace lists assigned-yard offcuts, approved profiles and sale history without foreign or unassigned records', async () => {
+  const f = await fixture('KG');
+  const foreign = await fixture('KG');
+  try {
+    const unassigned = await prisma.site.create({ data: { companyId: f.companyId, name: 'Unassigned yard', code: 'OTHER', isCuttingYard: true } });
+    const rack = await prisma.location.create({ data: { companyId: f.companyId, siteId: unassigned.id, name: 'Other rack', code: 'OTHER' } });
+    const admin = await prisma.staff.findFirstOrThrow({ where: { companyId: f.companyId, employeeCode: 'ADMIN' } });
+    await prisma.staffSite.create({ data: { companyId: f.companyId, staffId: admin.id, siteId: unassigned.id } });
+    const hidden = { ...f, siteId: unassigned.id, locationId: rack.id, token: f.adminToken };
+    assert.equal((await profile(f, 'TMT', '2.5')).status, 201);
+    assert.equal((await opening(f, '90')).status, 201);
+    assert.equal((await opening(hidden, '30')).status, 201);
+    const result = await post('/cutting-operations', f.token, cutBody(f, ['10']));
+    assert.equal(result.status, 201, await result.clone().text());
+    const cut = (await result.json() as CutResponse).cut;
+    assert.ok(cut.offcut);
+    assert.equal((await post('/cutting-operations', hidden.token, cutBody(hidden, ['9']))).status, 201);
+    const base = '?siteId=' + f.siteId;
+    const list = async (suffix = '') => {
+      const r = await get('/workspace/offcuts' + base + suffix, f.token);
+      assert.equal(r.status, 200, await r.clone().text());
+      return await r.json() as { total: number; rows: { id: string; sellable: boolean; observations: { present: boolean }[] }[] };
+    };
+    const context = await get('/workspace/cutting-context' + base + '&itemVariantId=' + f.itemVariantId, f.token);
+    assert.equal(context.status, 200);
+    assert.deepEqual(await context.json().then(x => [x.isCuttingYard, x.canConfigure, x.profile.standardKgPerM]), [true, false, '2.5']);
+    assert.equal((await list()).total, 1);
+    assert.equal((await list('&minLengthM=2.001')).total, 0);
+    assert.equal((await list('&grade=SCRAP')).total, 0);
+    assert.equal((await list('&locationId=' + rack.id)).total, 0);
+    for (const path of ['offcuts', 'cutting-history', 'cutting-context']) {
+      for (const id of [foreign.siteId, unassigned.id]) assert.equal((await get('/workspace/' + path + '?siteId=' + id, f.token)).status, 403);
+      assert.equal((await fetch(baseUrl + '/api/workspace/' + path + base)).status, 401);
+    }
+    const offcutId = cut.offcut.id;
+    assert.equal((await post('/offcuts/' + offcutId + '/count', f.token, { present: false, note: 'Synthetic missing', idempotencyKey: randomUUID() })).status, 201);
+    assert.equal((await list()).rows[0].sellable, false);
+    assert.equal((await post('/offcuts/' + offcutId + '/count', f.token, { present: true, idempotencyKey: randomUUID() })).status, 201);
+    assert.equal((await list()).rows[0].sellable, true);
+    assert.equal((await post('/offcuts/' + offcutId + '/sell', f.token, { reference: 'TEST-SALE', idempotencyKey: randomUUID() })).status, 201);
+    assert.equal((await list()).total, 0);
+    const history = await get('/workspace/cutting-history' + base, f.token);
+    assert.equal(history.status, 200);
+    const body = await history.json() as { total: number; rows: { id: string; offcut: { id: string; sale: { reference: string } } }[] };
+    assert.equal(body.total, 1);
+    assert.equal(body.rows[0].id, cut.id);
+    assert.equal(body.rows[0].offcut.sale.reference, 'TEST-SALE');
+    await prisma.staff.update({ where: { id: f.workerId }, data: { isActive: false } });
+    assert.equal((await get('/workspace/offcuts' + base, f.token)).status, 403);
+  } finally { await f.cleanup(); await foreign.cleanup(); }
+});
+
+test('cutting with a displayed profile rejects a stale approved version before withdrawing stock', async () => {
+  const f = await fixture('KG');
+  try {
+    const first = await profile(f, 'TMT', '2.5');
+    assert.equal(first.status, 201);
+    const oldId = (await first.json() as { id: string }).id;
+    assert.equal((await opening(f, '60')).status, 201);
+    const current = await profile(f, 'TMT', '3');
+    assert.equal(current.status, 201);
+    const newId = (await current.json() as { id: string }).id;
+    const body = cutBody(f, ['10']);
+    assert.equal((await post('/cutting-operations', f.token, { ...body, expectedProfileId: oldId })).status, 409);
+    assert.equal(await prisma.stockMovement.count({ where: { companyId: f.companyId } }), 1);
+    const request = { ...body, expectedProfileId: newId };
+    assert.equal((await post('/cutting-operations', f.token, request)).status, 201);
+    assert.equal((await post('/cutting-operations', f.token, request)).status, 200);
+    assert.equal(await prisma.stockMovement.count({ where: { companyId: f.companyId } }), 2);
+  } finally { await f.cleanup(); }
+});

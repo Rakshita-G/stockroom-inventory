@@ -25,10 +25,10 @@ export function apiOrigin() {
   return url.origin
 }
 
-export async function request<T>(path: string, token?: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, token?: string, body?: unknown, signal?: AbortSignal, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
   if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid API path.')
   const res = await fetch(apiOrigin() + '/api' + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: body === undefined ? 'GET' : method,
     headers: { ...(token ? { authorization: 'Bearer ' + token } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
