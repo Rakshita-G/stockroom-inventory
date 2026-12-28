@@ -225,9 +225,6 @@ The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prism
 
 ## Pending Integration
 
-- Authentication must identify the signed-in staff member.
-- API authorization must enforce staff site assignments.
-- Stock movement actors must be derived from authenticated identity, not request-body values.
 - Client-specific unit conversion tests remain pending confirmation of conversion factors.
 - Existing staff records, if present, require an employee-code backfill before applying the new migration.
 ## Unit Conversion History and Database Constraints
@@ -238,3 +235,60 @@ The suggested forced upgrade to Prisma 7.10.1 introduces breaking changes. Prism
 - The partial unique index and database CHECK constraints are maintained through SQL migrations.
 - Use `prisma migrate deploy` to apply committed migrations. Do not use `prisma db push` as a replacement for migrations because it does not guarantee preservation of custom SQL constraints.
 - The conversion update transaction must be enforced when the conversion update API is implemented.
+
+## Week 3 - Purchase Order Receiving
+
+Create a purchase order with one or more item lines:
+
+```http
+POST /api/purchase-orders
+```
+
+Each line records its ordered quantity and a unit that is either the item's base
+unit or has an active approved conversion. Receive part of an order line with:
+
+```http
+POST /api/purchase-orders/{purchaseOrderId}/receipts
+```
+
+The receipt request includes `purchaseOrderLineId`, `locationId`, a positive
+`quantity`, and an `idempotencyKey`. It uses the bearer token for company and
+staff identity. Reuse the same key when retrying a request after a timeout. The
+API records the receipt and a base-unit `RECEIPT` stock movement in one serializable
+database transaction. It rejects a quantity above the remaining ordered amount.
+
+Read the order and its remaining quantities with:
+
+```http
+GET /api/purchase-orders/{purchaseOrderId}
+```
+
+For example, receiving 3 of 5 units shows `receivedQuantity` 3 and `openQuantity` 2.
+
+All purchase order endpoints require `Authorization: Bearer <accessToken>`.
+
+## Staff Authentication
+
+The API authenticates staff with a company ID, employee code and password. It
+returns an eight-hour bearer token. Ledger and Receiving routes derive the
+company and actor from the signed token, so request-body company and actor IDs
+do not grant access to another company's data.
+
+Set `JWT_SECRET` in `server/.env` to a random value of at least 32 bytes before
+using login or ledger routes. Do not commit `.env` or share this secret.
+Existing staff rows have no password until an administrator sets one:
+
+```powershell
+cd server
+npm.cmd run staff:set-password -- <company-id> <employee-code>
+```
+
+The command asks for a password and stores only a scrypt hash. Password input
+is visible in the terminal. Login is `POST /api/auth/login` with
+`{ "companyId": "...", "employeeCode": "...", "password": "..." }`.
+Send the returned token as `Authorization: Bearer <accessToken>`.
+
+Opening-stock movements require a stable `idempotencyKey`. Importers should
+derive it from the source file identity and row so retrying a load cannot add
+opening stock twice. The database rejects unapproved conversions, negative
+balances under concurrent writes, and any update or deletion of ledger rows.

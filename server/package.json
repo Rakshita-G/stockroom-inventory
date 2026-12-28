@@ -14,7 +14,8 @@
     "loader:worker": "tsx src/workers/dataLoader.worker.ts",
     "loader:import": "tsx src/queues/importExcelJob.ts",
     "loader:report": "tsx src/services/testImportReport.ts",
-    "test": "tsx --test tests/schema.test.ts"
+    "test": "tsx --test --test-concurrency=1 tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts",
+    "staff:set-password": "tsx scripts/set-staff-password.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
