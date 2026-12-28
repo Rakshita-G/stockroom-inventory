@@ -5,9 +5,20 @@ import { prisma } from '../lib/prisma.js';
 import { authenticate, type AuthenticatedRequest } from '../lib/auth.js';
 
 const router = Router();
+// Prevent sensitive responses from being stored in browser/proxy HTTP caches.
+router.use(['/regrade-cost-evidence', '/regrade-requests', '/seconds-scrap-statement'], (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 router.use(authenticate);
 const admins = ['admin', 'administrator'];
 const supervisors = ['yard supervisor', 'showroom manager'];
+// Fail closed while the client confirms which accounts/auditor roles are
+// permitted to receive purchase-cost information. A site's assignment is
+// still required independently of role.
+function canReadCost(actorRole: string): boolean {
+  return admins.includes(actorRole);
+}
 const reasons = ['BREAKAGE', 'WASTAGE_IN_CUTTING', 'MISCOUNT', 'FOUND', 'SAMPLE', 'THEFT_SUSPECTED', 'OTHER'];
 class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -67,8 +78,41 @@ async function postRegrade(tx: Prisma.TransactionClient, r: RequestWithCost, sta
   await tx.regradePosting.create({ data: { companyId: r.companyId, requestId: r.id, approvedById: staffId, approvalMode: mode } });
   return tx.regradeRequest.findFirstOrThrow({ where: { companyId: r.companyId, id: r.id }, include });
 }
-function response(r: RequestWithCost) {
-  return { ...r, status: r.posting ? 'POSTED' : 'PENDING_APPROVAL' };
+function response(r: RequestWithCost, discloseCost: boolean) {
+  const status = r.posting ? 'POSTED' : 'PENDING_APPROVAL';
+  if (discloseCost) return { ...r, status };
+  // Explicit allow-list: never serialize the nested receipt evidence,
+  // originalCost, approval-cost flag, source reference or fingerprint for
+  // operational roles. Keep the opaque evidence ID for existing workflows.
+  return {
+    id: r.id,
+    companyId: r.companyId,
+    requesterId: r.requesterId,
+    costEvidenceId: r.costEvidenceId,
+    siteId: r.costEvidence.siteId,
+    locationId: r.costEvidence.locationId,
+    itemVariantId: r.costEvidence.itemVariantId,
+    baseUnit: r.costEvidence.baseUnit,
+    quantity: r.quantity,
+    targetGrade: r.targetGrade,
+    reason: r.reason,
+    note: r.note,
+    idempotencyKey: r.idempotencyKey,
+    createdAt: r.createdAt,
+    status,
+    posting: r.posting ? {
+      id: r.posting.id,
+      requestId: r.posting.requestId,
+      approvedById: r.posting.approvedById,
+      approvalMode: r.posting.approvalMode,
+      createdAt: r.posting.createdAt,
+    } : null,
+    movements: r.movements.map(m => ({
+      id: m.id, grade: m.grade, movementType: m.movementType,
+      quantity: m.quantity, unit: m.unit, baseQuantity: m.baseQuantity,
+      baseUnit: m.baseUnit, createdAt: m.createdAt,
+    })),
+  };
 }
 
 // No cost estimate is accepted from the regrade requester. An administrator
@@ -116,7 +160,7 @@ router.post('/regrade-requests', async (req, res) => {
       const previous = await tx.regradeRequest.findFirst({ where: { companyId, idempotencyKey }, include });
       if (previous) {
         if (previous.fingerprint !== fingerprint) throw new ApiError(409, 'Idempotency key reused with different data.');
-        return { r: previous, replayed: true };
+        return { r: previous, replayed: true, discloseCost: canReadCost(actorRole) };
       }
       if (qty > scaled(e.verifiedQuantity, 12)) throw new ApiError(400, 'Quantity exceeds verified receipt-cost quantity.');
       const cost = qty * scaled(e.unitCost, 6);
@@ -129,11 +173,11 @@ router.post('/regrade-requests', async (req, res) => {
       const r = await tx.regradeRequest.create({ data: { companyId, costEvidenceId, requesterId: staffId,
         quantity, targetGrade, reason, note, originalCost: format(cost, 18), requiresAdminApproval, idempotencyKey, fingerprint }, include });
       if (!requiresAdminApproval && (admins.includes(actorRole) || supervisors.includes(actorRole))) {
-        return { r: await postRegrade(tx, r, staffId, admins.includes(actorRole) ? 'ADMIN' : 'SUPERVISOR'), replayed: false };
+        return { r: await postRegrade(tx, r, staffId, admins.includes(actorRole) ? 'ADMIN' : 'SUPERVISOR'), replayed: false, discloseCost: canReadCost(actorRole) };
       }
-      return { r, replayed: false };
+      return { r, replayed: false, discloseCost: canReadCost(actorRole) };
     }, serial);
-    return res.status(result.replayed ? 200 : 201).json({ ...response(result.r), replayed: result.replayed });
+    return res.status(result.replayed ? 200 : 201).json({ ...response(result.r, result.discloseCost), replayed: result.replayed });
   } catch (e) { return replyError(res, e); }
 });
 
@@ -147,7 +191,7 @@ router.post('/regrade-requests/:id/approve', async (req, res) => {
       if (!admins.includes(await role(tx, companyId, staffId, r.costEvidence.siteId))) throw new ApiError(403, 'Administrator approval required.');
       return { r: await postRegrade(tx, r, staffId, 'ADMIN'), replayed: Boolean(r.posting) };
     }, serial);
-    return res.json({ ...response(result.r), replayed: result.replayed });
+    return res.json({ ...response(result.r, true), replayed: result.replayed });
   } catch (e) { return replyError(res, e); }
 });
 
@@ -156,11 +200,12 @@ router.get('/regrade-requests', async (req, res) => {
     const { companyId, staffId } = (req as AuthenticatedRequest).auth!;
     const siteId = req.query.siteId == null ? undefined : text(req.query.siteId, 'siteId');
     const rows = await prisma.$transaction(async tx => {
-      await role(tx, companyId, staffId, siteId);
+      const actorRole = await role(tx, companyId, staffId, siteId);
       const assignments = await tx.staffSite.findMany({ where: { companyId, staffId }, select: { siteId: true } });
-      return tx.regradeRequest.findMany({ where: { companyId, costEvidence: { siteId: { in: siteId ? [siteId] : assignments.map(x => x.siteId) } } }, include, orderBy: { createdAt: 'desc' } });
-    });
-    return res.json(rows.map(response));
+      const records = await tx.regradeRequest.findMany({ where: { companyId, costEvidence: { siteId: { in: siteId ? [siteId] : assignments.map(x => x.siteId) } } }, include, orderBy: { createdAt: 'desc' } });
+      return records.map(r => response(r, canReadCost(actorRole)));
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return res.json(rows);
   } catch (e) { return replyError(res, e); }
 });
 
@@ -182,7 +227,9 @@ router.get('/seconds-scrap-statement', async (req, res) => {
       asOf.setTime(Date.now());
     }
     const data = await prisma.$transaction(async tx => {
-      await role(tx, companyId, staffId, siteId);
+      if (!canReadCost(await role(tx, companyId, staffId, siteId))) {
+        throw new ApiError(403, 'Receipt costs and monetary statements are restricted to authorized administrators.');
+      }
       const assignments = await tx.staffSite.findMany({ where: { companyId, staffId }, select: { siteId: true } });
       const siteIds = siteId ? [siteId] : assignments.map(x => x.siteId);
       const movements = await tx.stockMovement.findMany({
