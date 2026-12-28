@@ -327,3 +327,44 @@ test('signed-in staff cannot read another company purchase orders', async () => 
     await foreign.cleanup();
   }
 });
+
+test('workspace lists show real orders and counts only at the signed-in staff assigned site', async () => {
+  const own = await createFixture();
+  const foreign = await createFixture();
+  try {
+    const ownOrder = await createOrder(own);
+    await createOrder(foreign);
+    const count = await fetch(baseUrl + '/api/stock-counts', {
+      method: 'POST', headers: { authorization: 'Bearer ' + own.accessToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ siteId: own.siteId, locationId: own.locationId, itemVariantId: own.itemVariantId, countedQuantity: '2', grade: 'GOOD' }),
+    });
+    assert.equal(count.status, 201, await count.clone().text());
+    const countId = (await count.json() as { id: string }).id;
+    const headers = { authorization: 'Bearer ' + own.accessToken };
+    const unassigned = await prisma.site.create({ data: { companyId: own.companyId, name: 'No staff assignment', code: 'NO-ASSIGNMENT' } });
+    const orderResponse = await fetch(baseUrl + '/api/workspace/purchase-orders?siteId=' + own.siteId, { headers });
+    assert.equal(orderResponse.status, 200);
+    assert.equal(orderResponse.headers.get('cache-control'), 'no-store');
+    const orders = await orderResponse.json() as { rows: { id: string; lines: { openQuantity: string }[] }[]; total: number };
+    assert.equal(orders.total, 1);
+    assert.equal(orders.rows[0]!.id, ownOrder.orderId);
+    assert.equal(orders.rows[0]!.lines[0]!.openQuantity, '5');
+    const countResponse = await fetch(baseUrl + '/api/workspace/stock-counts?siteId=' + own.siteId, { headers });
+    assert.equal(countResponse.status, 200);
+    const counts = await countResponse.json() as { rows: { id: string; difference: string; status: string }[]; total: number };
+    assert.deepEqual(counts.rows.map(c => [c.id, c.difference, c.status]), [[countId, '2', 'PENDING']]);
+    assert.equal(counts.total, 1);
+    for (const endpoint of ['purchase-orders', 'stock-counts']) {
+      for (const siteId of [foreign.siteId, unassigned.id]) {
+        const forbidden = await fetch(baseUrl + '/api/workspace/' + endpoint + '?siteId=' + siteId, { headers });
+        assert.equal(forbidden.status, 403);
+      }
+      assert.equal((await fetch(baseUrl + '/api/workspace/' + endpoint + '?siteId=' + own.siteId)).status, 401);
+      assert.equal((await fetch(baseUrl + '/api/workspace/' + endpoint + '?siteId=' + own.siteId + '&page=0', { headers })).status, 400);
+    }
+  } finally {
+    await prisma.stockCount.deleteMany({ where: { companyId: own.companyId } });
+    await own.cleanup();
+    await foreign.cleanup();
+  }
+});

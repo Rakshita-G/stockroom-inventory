@@ -1,90 +1,134 @@
-import './App.css'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import type { FormEvent, MouseEvent } from 'react'
+import { errorText, request } from './workspace/api'
+import type { Catalog, Session } from './workspace/api'
+import { Message } from './workspace/Common'
+import './workspace/workspace.css'
 
-const supportingWorkflows = [
-  { name: 'Item master & imports', description: 'Excel loading, validation and duplicate detection.' },
-  { name: 'Purchase receiving', description: 'Purchase orders, partial receipts and open quantities.' },
-  { name: 'Stock counts', description: 'Physical counts and approval of adjustments.' },
-  { name: 'Cutting & regrading', description: 'Offcut traceability, stock grades and approval rules.' },
+const LiveStock = lazy(() => import('./LiveStock'))
+const Statement = lazy(() => import('./SecondsScrapStatement'))
+const Receiving = lazy(() => import('./workspace/Receiving'))
+const Counts = lazy(() => import('./workspace/Counts'))
+const routes = [
+  { path: '/', title: 'Overview', icon: '⌂' },
+  { path: '/live-stock', title: 'Live stock', icon: '▤' },
+  { path: '/purchase-receiving', title: 'Purchase receiving', icon: '⇄' },
+  { path: '/stock-counts', title: 'Stock counts', icon: '✓' },
+  { path: '/seconds-scrap-statement', title: 'Seconds & scrap', icon: '▧', restricted: true },
 ]
-
-function App() {
-  return (
-    <div className="sr-home">
-      <aside className="sr-rail">
-        <a className="sr-brand" href="/" aria-label="StockRoom home">
-          <span className="sr-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <span><strong>StockRoom</strong><small>Inventory management</small></span>
-        </a>
-        <nav className="sr-nav" aria-label="Main navigation">
-          <span className="sr-nav-label">Workspace</span>
-          <a className="sr-current" href="/" aria-current="page"><span aria-hidden="true">⌂</span> Overview</a>
-          <a href="/live-stock"><span aria-hidden="true">▤</span> Live stock</a>
-          <a href="/seconds-scrap-statement"><span aria-hidden="true">▧</span> Seconds &amp; scrap</a>
-          <span className="sr-nav-label sr-nav-spaced">Reference</span>
-          <a href="#workflows"><span aria-hidden="true">≡</span> Inventory workflows</a>
-        </nav>
-        <div className="sr-rail-footer">
-          <span className="sr-shield" aria-hidden="true">✓</span>
-          <div><strong>Company-scoped access</strong><p>Sign in to a module to access your assigned inventory.</p></div>
-        </div>
-      </aside>
-
-      <div className="sr-workspace">
-        <header className="sr-topbar">
-          <span>StockRoom <span className="sr-slash">/</span> <strong>Overview</strong></span>
-          <a className="sr-top-link" href="/live-stock">Open inventory <span aria-hidden="true">→</span></a>
-        </header>
-        <main className="sr-content" id="main">
-          <div className="sr-heading">
-            <h1>Inventory overview</h1>
-            <p>Monitor stock, review movements and prepare inventory reports.</p>
-          </div>
-
-          <section className="sr-hero" aria-labelledby="live-title">
-            <div className="sr-hero-copy">
-              <h2 id="live-title">Live stock dashboard</h2>
-              <p>View stock balances by site, location and item. Track receipts and issues as they happen, with good stock, seconds, scrap and offcuts kept separate.</p>
-              <a className="sr-primary" href="/live-stock">Open live stock <span aria-hidden="true">→</span></a>
-              <small>Sign in with your assigned staff account.</small>
-            </div>
-            <div className="sr-stock-preview" aria-label="Stock categories available in the live stock dashboard">
-              <div className="sr-preview-heading"><strong>Stock categories</strong><span>View by item</span></div>
-              <div className="sr-preview-row"><i className="sr-grade-dot sr-green" /><div><strong>Good stock</strong><span>Available full pieces</span></div><span className="sr-preview-tag">Sellable</span></div>
-              <div className="sr-preview-row"><i className="sr-grade-dot sr-amber" /><div><strong>Seconds</strong><span>Damaged, separately valued</span></div><span className="sr-preview-tag">Separate</span></div>
-              <div className="sr-preview-row"><i className="sr-grade-dot sr-red" /><div><strong>Scrap</strong><span>Excluded from good stock</span></div><span className="sr-preview-tag">Excluded</span></div>
-              <div className="sr-preview-row"><i className="sr-grade-dot sr-blue" /><div><strong>Offcuts</strong><span>Individual pieces and lengths</span></div><span className="sr-preview-tag">Separate</span></div>
-              <div className="sr-preview-footer">Actual quantities appear after sign-in.</div>
-            </div>
-          </section>
-
-          <section className="sr-report" aria-labelledby="report-title">
-            <div className="sr-report-icon" aria-hidden="true"><span /><span /><span /><span /></div>
-            <div className="sr-report-copy">
-              <h2 id="report-title">Seconds &amp; scrap statement</h2>
-              <p>Review damaged stock by date, site and category, with documented valuations and printable A4 output for authorized staff.</p>
-            </div>
-            <a href="/seconds-scrap-statement" className="sr-secondary">View statement <span aria-hidden="true">→</span></a>
-          </section>
-
-          <section className="sr-workflows" id="workflows" aria-labelledby="workflow-title">
-            <div className="sr-section-heading">
-              <h2 id="workflow-title">Other inventory workflows</h2>
-              <p>Backend capabilities; dedicated screens are not available from this homepage yet.</p>
-            </div>
-            <div className="sr-grid">
-              {supportingWorkflows.map((workflow) => (
-                <article className="sr-workflow" key={workflow.name}>
-                  <h3>{workflow.name}</h3>
-                  <p>{workflow.description}</p>
-                </article>
-              ))}
-            </div>
-          </section>
-
-        </main>
-      </div>
-    </div>
-  )
+function locationPath() { return window.location.pathname.replace(/\/$/, '') || '/' }
+function Brand() {
+  return <div className="sw-brand"><span className="sw-mark" aria-hidden="true"><i /><i /><i /><i /></span><div><strong>StockRoom</strong><small>Inventory management</small></div></div>
 }
-
-export default App
+function Login({ onLogin, reason }: { onLogin: (session: Session) => void; reason: string }) {
+  const [companyId, setCompanyId] = useState('')
+  const [employeeCode, setEmployeeCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function login(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true); setError('')
+    try {
+      const auth = await request<{ accessToken: string; expiresIn: number }>('/auth/login', undefined, { companyId: companyId.trim(), employeeCode: employeeCode.trim(), password })
+      if (!auth.accessToken || !Number.isFinite(auth.expiresIn) || auth.expiresIn <= 0) throw new Error('Invalid login response.')
+      const catalog = await request<Catalog>('/live-stock/catalog', auth.accessToken)
+      if (catalog.company.id !== companyId.trim()) throw new Error('Unexpected company in login response.')
+      onLogin({ token: auth.accessToken, catalog, expiresAt: Date.now() + auth.expiresIn * 1000 })
+    } catch (e) { setError(errorText(e)) } finally { setPassword(''); setBusy(false) }
+  }
+  return <div className="sw-shell sw-login-layout">
+    <div className="sw-login-side">
+      <Brand />
+      <div className="sw-login-main">
+        <h1>Your inventory,<br />in one place.</h1>
+        <p>Track incoming goods, live stock, physical counts and inventory reports across your assigned sites.</p>
+        <div className="sw-login-graphic" aria-hidden="true">
+          <div className="sw-graphic-cell"><span className="sw-graphic-symbol">▤</span><strong>Stock balances</strong><small>By grade and location</small></div>
+          <div className="sw-graphic-cell"><span className="sw-graphic-symbol">⇄</span><strong>Receiving</strong><small>Order to receipt</small></div>
+          <div className="sw-graphic-cell"><span className="sw-graphic-symbol">✓</span><strong>Stock counts</strong><small>Physical reconciliation</small></div>
+        </div>
+      </div>
+      <p className="sw-login-foot">Company-scoped access · Staff authorization</p>
+    </div>
+    <main className="sw-login-form-area">
+      <form className="sw-login-form" onSubmit={login}>
+        <h2>Sign in to StockRoom</h2>
+        <p>Use your assigned company and staff credentials.</p>
+        <Message error={error || reason} />
+        <label>Company ID<input required value={companyId} onChange={e => setCompanyId(e.target.value)} placeholder="Enter your company ID" autoComplete="organization" disabled={busy} /></label>
+        <label>Employee code<input required value={employeeCode} onChange={e => setEmployeeCode(e.target.value)} placeholder="Enter employee code" autoComplete="username" disabled={busy} /></label>
+        <label>Password<input required type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" autoComplete="current-password" disabled={busy} /></label>
+        <button className="sw-primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span aria-hidden="true">→</span></button>
+        <small className="sw-muted">Contact your administrator if you need access.</small>
+      </form>
+    </main>
+  </div>
+}
+function Overview({ session, navigate }: { session: Session; navigate: (e: MouseEvent<HTMLAnchorElement>, path: string) => void }) {
+  const catalog = session.catalog
+  const cards = [
+    { path: '/live-stock', title: 'Live stock', icon: '▤', description: 'Search stock by site and item. View real-time balances and recent ledger movements.' },
+    { path: '/purchase-receiving', title: 'Purchase receiving', icon: '⇄', description: 'Create purchase orders and record partial or full receipts against ordered quantities.' },
+    { path: '/stock-counts', title: 'Stock counts', icon: '✓', description: 'Record physical stock by grade and review discrepancies before adjustments.' },
+    ...(catalog.canPost ? [{ path: '/seconds-scrap-statement', title: 'Seconds & scrap statement', icon: '▧', description: 'Review documented valuations and print the authorized statement.' }] : []),
+  ]
+  return <div className="sw-page">
+    <div className="sw-heading"><div><h1>Inventory overview</h1><p>Welcome, {catalog.staff.name}. Choose a workflow to manage your inventory.</p></div></div>
+    <section className="sw-overview-banner">
+      <div><h2>{catalog.company.name}</h2><p>Your assigned inventory workspace</p></div>
+      <a className="sw-light-button" href="/live-stock" onClick={e => navigate(e, '/live-stock')}>Open live stock <span aria-hidden="true">→</span></a>
+    </section>
+    <section className="sw-metrics" aria-label="Catalog summary">
+      <div className="sw-metric"><span>Assigned sites</span><strong>{catalog.sites.length}</strong><small>Sites you can access</small></div>
+      <div className="sw-metric"><span>Storage locations</span><strong>{catalog.sites.reduce((n,s) => n + s.locations.length, 0)}</strong><small>Across assigned sites</small></div>
+      <div className="sw-metric"><span>Active item variants</span><strong>{catalog.items.length.toLocaleString('en-IN')}</strong><small>Company item catalog</small></div>
+    </section>
+    <h2 className="sw-section-heading">Inventory workflows</h2>
+    <div className="sw-card-grid">{cards.map(card => <a key={card.path} href={card.path} className="sw-module" onClick={e => navigate(e, card.path)}>
+      <span className="sw-module-icon" aria-hidden="true">{card.icon}</span><h3>{card.title}</h3><p>{card.description}</p><strong>Open workspace <span aria-hidden="true">→</span></strong>
+    </a>)}</div>
+    <section className="sw-panel sw-remaining">
+      <h2>Other workflows</h2><p>Excel importing, cutting and offcut operations, and regrading have backend logic. Their management screens are not yet connected in this frontend release.</p>
+    </section>
+  </div>
+}
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [path, setPath] = useState(locationPath)
+  const [reason, setReason] = useState('')
+  const signOut = useCallback(() => { setSession(null); setReason('') }, [])
+  const expired = useCallback(() => { setSession(null); setReason('Your session has expired. Please sign in again.') }, [])
+  useEffect(() => {
+    const pop = () => setPath(locationPath())
+    window.addEventListener('popstate', pop)
+    return () => window.removeEventListener('popstate', pop)
+  }, [])
+  useEffect(() => {
+    if (!session) return
+    const timer = window.setTimeout(expired, Math.max(0, session.expiresAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [session, expired])
+  const active = routes.find(r => r.path === path)
+  useEffect(() => { document.title = (session ? active?.title ?? 'Page not found' : 'Sign in') + ' | StockRoom' }, [session, active])
+  function navigate(e: MouseEvent<HTMLAnchorElement>, next: string) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+    e.preventDefault()
+    if (path !== next) { window.history.pushState(null, '', next); setPath(next); window.scrollTo(0, 0) }
+  }
+  if (!session) return <Login reason={reason} onLogin={s => { setReason(''); setSession(s) }} />
+  let content
+  if (path === '/') content = <Overview session={session} navigate={navigate} />
+  else if (path === '/live-stock') content = <LiveStock sharedSession={session} onSignOut={signOut} />
+  else if (path === '/purchase-receiving') content = <Receiving session={session} onExpired={expired} />
+  else if (path === '/stock-counts') content = <Counts session={session} onExpired={expired} />
+  else if (path === '/seconds-scrap-statement' && session.catalog.canPost) content = <Statement sharedSession={{ token: session.token, companyId: session.catalog.company.id }} onSignOut={expired} />
+  else content = <div className="sw-page"><h1>{active ? 'Access restricted' : 'Page not found'}</h1><p>{active ? 'This report requires an authorized administrator account.' : 'Choose an available workflow from the navigation.'}</p><a href="/" onClick={e => navigate(e, '/')}>Back to overview</a></div>
+  return <div className="sw-shell sw-layout">
+    <aside className="sw-rail"><Brand /><nav aria-label="Main navigation">{routes.filter(r => !r.restricted || session.catalog.canPost).map(route => <a key={route.path} href={route.path} aria-current={route.path === path ? 'page' : undefined} onClick={e => navigate(e, route.path)}><span aria-hidden="true">{route.icon}</span>{route.title}</a>)}</nav><div className="sw-rail-footer"><strong>{session.catalog.company.name}</strong><span>Company-scoped inventory</span></div></aside>
+    <div className="sw-main"><header className="sw-top"><div className="sw-breadcrumb"><span>StockRoom</span><span aria-hidden="true">/</span><strong>{active?.title ?? 'Workspace'}</strong></div><div className="sw-user"><div className="sw-avatar" aria-hidden="true">{session.catalog.staff.name.trim().slice(0, 1).toUpperCase()}</div><div><strong>{session.catalog.staff.name}</strong><small>{session.catalog.staff.role}</small></div><button className="sw-secondary" onClick={signOut}>Sign out</button></div></header>
+      <Suspense fallback={<div className="sw-page" role="status">Loading workspace…</div>}>{content}</Suspense>
+    </div>
+  </div>
+}

@@ -32,7 +32,7 @@ type Report = {
 }
 type Session = { token: string; companyId: string }
 
-const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+const apiBase = String(import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://127.0.0.1:4000' : '')).replace(/\/+$/, '')
 const dateFormat = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
   hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
@@ -132,11 +132,11 @@ function previewReport(): Report {
   }
 }
 
-export default function SecondsScrapStatement() {
+export default function SecondsScrapStatement({ sharedSession, onSignOut }: { sharedSession?: Session; onSignOut?: () => void } = {}) {
   const [companyId, setCompanyId] = useState('')
   const [employeeCode, setEmployeeCode] = useState('')
   const [password, setPassword] = useState('')
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<Session | null>(sharedSession ?? null)
   const [report, setReport] = useState<Report | null>(null)
   const [date, setDate] = useState(currentDate)
   const [site, setSite] = useState('')
@@ -170,7 +170,7 @@ export default function SecondsScrapStatement() {
       }
     } catch (err) {
       if (controller.signal.aborted) return
-      if (err instanceof HttpError && err.status === 401) setSession(null)
+      if (err instanceof HttpError && err.status === 401) { if (onSignOut) { onSignOut(); return }; setSession(null) }
       setError(message(err))
     } finally {
       if (!controller.signal.aborted) setBusy(false)
@@ -201,6 +201,7 @@ export default function SecondsScrapStatement() {
   }
   function signOut() {
     pending.current?.abort()
+    if (onSignOut) { onSignOut(); return }
     setSession(null); setReport(null); setPassword(''); setPreview(false)
     setError(''); setBusy(false); setSite(''); setCategory(''); setDate(currentDate())
   }
@@ -219,8 +220,8 @@ export default function SecondsScrapStatement() {
   return (
     <main className="ss-page">
       <header className="ss-toolbar ss-no-print">
-        <div><a className="ss-back" href="/">← StockRoom</a><h1>Seconds &amp; scrap statement</h1></div>
-        {(session || preview) && <button className="ss-secondary" onClick={signOut}>{preview ? 'Exit preview' : 'Sign out'}</button>}
+        <div>{!sharedSession && <a className="ss-back" href="/">← StockRoom</a>}<h1>Seconds &amp; scrap statement</h1></div>
+        {(!sharedSession && (session || preview)) && <button className="ss-secondary" onClick={signOut}>{preview ? 'Exit preview' : 'Sign out'}</button>}
       </header>
       {!session && !preview && (
         <form className="ss-card ss-login ss-no-print" onSubmit={login}>
@@ -249,6 +250,7 @@ export default function SecondsScrapStatement() {
           <button className="ss-primary" disabled={!report || busy} onClick={() => window.print()}>Print / Save PDF</button>
         </section>
       )}
+      {sharedSession && !report && !busy && !error && <p className="ss-no-print ss-card">Choose an as-on date and load the statement to view the report.</p>}
       {error && <div className="ss-error ss-no-print" role="alert">{error}</div>}
       {busy && <p className="ss-no-print" role="status">Loading report…</p>}
       {report && (
