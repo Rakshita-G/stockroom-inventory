@@ -68,13 +68,13 @@ async function createFixture() {
     employeeCode: `EMP-${suffix}`,
     itemVariantId: item.id,
     async cleanup() {
-      await prisma.$executeRaw`ALTER TABLE "stock_movements" DISABLE TRIGGER "stock_movements_append_only"`;
-      try {
-        await prisma.stockMovement.deleteMany({ where: { companyId } });
-        await prisma.$executeRaw`DELETE FROM "stock_movement_balances" WHERE "company_id" = ${companyId}`;
-      } finally {
-        await prisma.$executeRaw`ALTER TABLE "stock_movements" ENABLE TRIGGER "stock_movements_append_only"`;
-      }
+      await prisma.$transaction(async tx => {
+        await tx.$executeRaw`ALTER TABLE "stock_movements" DISABLE TRIGGER "stock_movements_append_only"`;
+        await tx.stockCount.deleteMany({ where: { companyId } });
+        await tx.stockMovement.deleteMany({ where: { companyId } });
+        await tx.$executeRaw`DELETE FROM "stock_movement_balances" WHERE "company_id" = ${companyId}`;
+        await tx.$executeRaw`ALTER TABLE "stock_movements" ENABLE TRIGGER "stock_movements_append_only"`;
+      });
       await prisma.unitConversion.deleteMany({ where: { companyId } });
       await prisma.staffSite.deleteMany({ where: { companyId } });
       await prisma.location.deleteMany({ where: { companyId } });
@@ -104,6 +104,7 @@ async function createMovement(
       itemVariantId: fixture.itemVariantId,
       actorId: fixture.actorId,
       movementType: 'RECEIPT',
+      grade: 'GOOD',
       quantity: '1',
       unit: 'KG',
       ...values,
@@ -374,6 +375,196 @@ test('database trigger blocks direct stock movement updates and deletes', async 
       data: { reference: 'edited' },
     }));
     await assert.rejects(() => prisma.stockMovement.delete({ where: { id: movement.id } }));
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+function stockReportUrl(
+  fixture: Awaited<ReturnType<typeof createFixture>>,
+  path: 'stock-on-hand' | 'stock-by-grade',
+) {
+  return `${baseUrl}/api/${path}?companyId=${fixture.companyId}&siteId=${fixture.siteId}&itemVariantId=${fixture.itemVariantId}&locationId=${fixture.locationId}`;
+}
+
+test('only GOOD stock is available, while SECONDS and SCRAP remain visible by grade', async () => {
+  const fixture = await createFixture();
+  const foreign = await createFixture();
+  try {
+    for (const [grade, quantity] of [['GOOD', '10'], ['SECONDS', '4'], ['SCRAP', '2']] as const) {
+      const response = await createMovement(fixture, {
+        movementType: 'OPENING_STOCK',
+        grade,
+        quantity,
+        idempotencyKey: `opening:${randomUUID()}`,
+      });
+      assert.equal(response.status, 201);
+    }
+
+    const foreignOpening = await createMovement(foreign, {
+      movementType: 'OPENING_STOCK',
+      grade: 'SCRAP',
+      quantity: '99',
+      idempotencyKey: `opening:${randomUUID()}`,
+    });
+    assert.equal(foreignOpening.status, 201);
+
+    const headers = { authorization: `Bearer ${fixture.accessToken}` };
+    const available = await fetch(stockReportUrl(fixture, 'stock-on-hand') + '&grade=SCRAP', { headers });
+    assert.equal(available.status, 200);
+    const availableBody = await available.json() as { balances: unknown[] };
+    assert.deepEqual(availableBody.balances, [{ unit: 'KG', quantity: '10' }]);
+
+    const physical = await fetch(stockReportUrl(fixture, 'stock-by-grade'), { headers });
+    assert.equal(physical.status, 200);
+    const physicalBody = await physical.json() as {
+      balances: Array<{ grade: string; unit: string; quantity: string; countsAsGoodStock: boolean }>;
+    };
+    assert.deepEqual(
+      physicalBody.balances.sort((a, b) => a.grade.localeCompare(b.grade)),
+      [
+        { grade: 'GOOD', unit: 'KG', quantity: '10', countsAsGoodStock: true },
+        { grade: 'SCRAP', unit: 'KG', quantity: '2', countsAsGoodStock: false },
+        { grade: 'SECONDS', unit: 'KG', quantity: '4', countsAsGoodStock: false },
+      ],
+    );
+
+    const blocked = await fetch(stockReportUrl(foreign, 'stock-by-grade'), { headers });
+    assert.equal(blocked.status, 200);
+    const blockedBody = await blocked.json() as { companyId: string; balances: unknown[] };
+    assert.equal(blockedBody.companyId, fixture.companyId);
+    assert.deepEqual(blockedBody.balances, []);
+    const anonymous = await fetch(stockReportUrl(fixture, 'stock-by-grade'));
+    assert.equal(anonymous.status, 401);
+  } finally {
+    await fixture.cleanup();
+    await foreign.cleanup();
+  }
+});
+
+test('new opening stock requires a valid grade and repeat keys cannot change it', async () => {
+  const fixture = await createFixture();
+  try {
+    const idempotencyKey = `opening:${randomUUID()}`;
+    const missingGrade = await createMovement(fixture, {
+      movementType: 'OPENING_STOCK',
+      grade: undefined,
+      idempotencyKey,
+    });
+    assert.equal(missingGrade.status, 400);
+    for (const grade of ['UNKNOWN', 'UNCLASSIFIED', null]) {
+      const invalid = await createMovement(fixture, { movementType: 'OPENING_STOCK', grade, idempotencyKey });
+      assert.equal(invalid.status, 400);
+    }
+    const first = await createMovement(fixture, { movementType: 'OPENING_STOCK', grade: 'SECONDS', idempotencyKey });
+    assert.equal(first.status, 201);
+    const retry = await createMovement(fixture, { movementType: 'OPENING_STOCK', grade: 'SECONDS', idempotencyKey });
+    assert.equal(retry.status, 200);
+    const conflict = await createMovement(fixture, { movementType: 'OPENING_STOCK', grade: 'GOOD', idempotencyKey });
+    assert.equal(conflict.status, 409);
+    assert.equal(await prisma.stockMovement.count({ where: { companyId: fixture.companyId } }), 1);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('grade balances cannot borrow stock from a different grade or create negative buckets', async () => {
+  const fixture = await createFixture();
+  try {
+    const emptyIssue = await createMovement(fixture, { movementType: 'ISSUE', quantity: '-1' });
+    assert.equal(emptyIssue.status, 409);
+    const opening = await createMovement(fixture, {
+      movementType: 'OPENING_STOCK', grade: 'GOOD', quantity: '10', idempotencyKey: `opening:${randomUUID()}`,
+    });
+    assert.equal(opening.status, 201);
+    const emptyScrapDebit = await createMovement(fixture, {
+      movementType: 'APPROVED_WRITE_OFF', grade: 'SCRAP', quantity: '-1',
+    });
+    assert.equal(emptyScrapDebit.status, 409);
+    const scrapReceipt = await createMovement(fixture, { grade: 'SCRAP', quantity: '2' });
+    assert.equal(scrapReceipt.status, 201);
+    const scrapIssue = await createMovement(fixture, { movementType: 'ISSUE', grade: 'SCRAP', quantity: '-1' });
+    assert.equal(scrapIssue.status, 400);
+    const overScrapDebit = await createMovement(fixture, {
+      movementType: 'APPROVED_WRITE_OFF', grade: 'SCRAP', quantity: '-3',
+    });
+    assert.equal(overScrapDebit.status, 409);
+    const unapprovedRegrade = await createMovement(fixture, {
+      movementType: 'REGRADE', grade: 'SCRAP', quantity: '1',
+    });
+    assert.equal(unapprovedRegrade.status, 400);
+
+    // Bypass the route to verify that the database also enforces grade isolation.
+    await assert.rejects(() => prisma.stockMovement.create({
+      data: {
+        companyId: fixture.companyId,
+        siteId: fixture.siteId,
+        locationId: fixture.locationId,
+        itemVariantId: fixture.itemVariantId,
+        actorId: fixture.actorId,
+        movementType: 'ADJUSTMENT',
+        grade: 'SECONDS',
+        quantity: '-1',
+        unit: 'KG',
+        baseQuantity: '-1',
+        baseUnit: 'KG',
+        conversionFactor: '1',
+      },
+    }));
+    const available = await fetch(stockReportUrl(fixture, 'stock-on-hand'), {
+      headers: { authorization: `Bearer ${fixture.accessToken}` },
+    });
+    const body = await available.json() as { balances: unknown[] };
+    assert.equal(available.status, 200);
+    assert.deepEqual(body.balances, [{ unit: 'KG', quantity: '10' }]);
+    assert.equal(await prisma.stockMovement.count({ where: { companyId: fixture.companyId } }), 2);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('physical counts compare only the selected grade and adjust that grade on approval', async () => {
+  const fixture = await createFixture();
+  try {
+    for (const [grade, quantity] of [['GOOD', '10'], ['SECONDS', '4']] as const) {
+      const response = await createMovement(fixture, { grade, quantity });
+      assert.equal(response.status, 201);
+    }
+    const headers = {
+      'content-type': 'application/json',
+      authorization: `Bearer ${fixture.accessToken}`,
+    };
+    const response = await fetch(`${baseUrl}/api/stock-counts`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        siteId: fixture.siteId,
+        locationId: fixture.locationId,
+        itemVariantId: fixture.itemVariantId,
+        countedQuantity: '3',
+        grade: 'SECONDS',
+        unit: 'KG',
+      }),
+    });
+    assert.equal(response.status, 201);
+    const count = await response.json() as { id: string; grade: string; systemQuantity: string; difference: string };
+    assert.equal(count.grade, 'SECONDS');
+    assert.equal(count.systemQuantity, '4');
+    assert.equal(count.difference, '-1');
+    const approval = await fetch(`${baseUrl}/api/stock-counts/${count.id}/approve`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    });
+    assert.equal(approval.status, 200);
+    const available = await fetch(stockReportUrl(fixture, 'stock-on-hand'), { headers });
+    assert.equal(available.status, 200);
+    const body = await available.json() as { balances: unknown[] };
+    assert.deepEqual(body.balances, [{ unit: 'KG', quantity: '10' }]);
+    const gradeReport = await fetch(stockReportUrl(fixture, 'stock-by-grade'), { headers });
+    assert.equal(gradeReport.status, 200);
+    const physical = await gradeReport.json() as { balances: Array<{ grade: string; quantity: string }> };
+    assert.equal(physical.balances.find(row => row.grade === 'SECONDS')?.quantity, '3');
   } finally {
     await fixture.cleanup();
   }

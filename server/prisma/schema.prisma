@@ -159,6 +159,14 @@ model UnitConversion {
   @@map("unit_conversions")
 }
 
+// Physical stock condition, not a material specification such as FE500.
+enum StockGrade {
+  GOOD
+  SECONDS
+  SCRAP
+  UNCLASSIFIED
+}
+
 model StockMovement {
   id            String @id @default(uuid())
   companyId     String @map("company_id")
@@ -167,16 +175,17 @@ model StockMovement {
   itemVariantId String @map("item_variant_id")
   actorId       String @map("actor_id")
 
-  movementType     String   @map("movement_type")
-  quantity         Decimal  @db.Decimal(24, 12)
+  grade            StockGrade @default(GOOD)
+  movementType     String     @map("movement_type")
+  quantity         Decimal    @db.Decimal(24, 12)
   unit             String
-  baseQuantity     Decimal  @map("base_quantity") @db.Decimal(24, 12)
-  baseUnit         String   @map("base_unit")
-  conversionFactor Decimal  @map("conversion_factor") @db.Decimal(24, 12)
-  idempotencyKey   String?  @map("idempotency_key")
+  baseQuantity     Decimal    @map("base_quantity") @db.Decimal(24, 12)
+  baseUnit         String     @map("base_unit")
+  conversionFactor Decimal    @map("conversion_factor") @db.Decimal(24, 12)
+  idempotencyKey   String?    @map("idempotency_key")
   reference        String?
-  createdAt        DateTime @default(now()) @map("created_at")
-  unitConversionId String?  @map("unit_conversion_id")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  unitConversionId String?    @map("unit_conversion_id")
 
   company             Company              @relation(fields: [companyId], references: [id])
   site                Site                 @relation(fields: [companyId, siteId], references: [companyId, id])
@@ -190,6 +199,7 @@ model StockMovement {
   @@unique([companyId, id])
   @@unique([companyId, idempotencyKey])
   @@index([companyId, itemVariantId, siteId, locationId])
+  @@index([companyId, itemVariantId, locationId, grade], map: "stock_movements_company_item_location_grade_idx")
   @@index([companyId, siteId, locationId, createdAt])
   @@index([companyId, actorId])
   @@map("stock_movements")
@@ -276,21 +286,22 @@ model PurchaseReceiptLine {
 }
 
 model StockCount {
-  id                   String    @id @default(uuid())
-  companyId            String    @map("company_id")
-  siteId               String    @map("site_id")
-  locationId           String    @map("location_id")
-  itemVariantId        String    @map("item_variant_id")
-  actorId              String    @map("actor_id")
-  countedQuantity      Decimal   @map("counted_quantity") @db.Decimal(24, 12)
-  systemQuantity       Decimal   @map("system_quantity") @db.Decimal(24, 12)
-  difference           Decimal   @db.Decimal(24, 12)
+  id                   String     @id @default(uuid())
+  companyId            String     @map("company_id")
+  siteId               String     @map("site_id")
+  locationId           String     @map("location_id")
+  itemVariantId        String     @map("item_variant_id")
+  actorId              String     @map("actor_id")
+  grade                StockGrade @default(GOOD)
+  countedQuantity      Decimal    @map("counted_quantity") @db.Decimal(24, 12)
+  systemQuantity       Decimal    @map("system_quantity") @db.Decimal(24, 12)
+  difference           Decimal    @db.Decimal(24, 12)
   unit                 String
-  status               String    @default("PENDING")
-  approvedById         String?   @map("approved_by_id")
-  approvedAt           DateTime? @map("approved_at")
-  adjustmentMovementId String?   @unique @map("adjustment_movement_id")
-  createdAt            DateTime  @default(now()) @map("created_at")
+  status               String     @default("PENDING")
+  approvedById         String?    @map("approved_by_id")
+  approvedAt           DateTime?  @map("approved_at")
+  adjustmentMovementId String?    @unique @map("adjustment_movement_id")
+  createdAt            DateTime   @default(now()) @map("created_at")
 
   company            Company        @relation(fields: [companyId], references: [id])
   site               Site           @relation(fields: [companyId, siteId], references: [companyId, id])
