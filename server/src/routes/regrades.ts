@@ -196,7 +196,15 @@ router.get('/seconds-scrap-statement', async (req, res) => {
         include: { cuttingOperation: { include: { sourceMovement: { include: { site: true, itemVariant: true } } } },
           observations: { where: { createdAt: { lte: asOf } }, orderBy: { sequence: 'desc' }, take: 1 } },
       });
-      return { movements, offcuts };
+      const company = await tx.company.findUniqueOrThrow({
+        where: { id: companyId }, select: { id: true, name: true },
+      });
+      const sites = await tx.site.findMany({
+        where: { companyId, id: { in: siteIds } },
+        select: { id: true, name: true, code: true },
+        orderBy: { name: 'asc' },
+      });
+      return { company, sites, movements, offcuts };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     type Bucket = { siteId: string; site: string; locationId: string; itemVariantId: string; item: string; category: string | null; grade: string; unit: string;
       quantity: bigint; cost: bigint; known: boolean; reasons: Set<string>; approvers: Set<string> };
@@ -242,7 +250,7 @@ router.get('/seconds-scrap-statement', async (req, res) => {
       t.quantities.set(r.unit, (t.quantities.get(r.unit) ?? 0n) + units(r.quantity, 12, 30));
       totals.set(r.siteId, t);
     }
-    return res.json({ asOf: asOf.toISOString(), currency: 'INR', rows,
+    return res.json({ company: data.company, sites: data.sites, asOf: asOf.toISOString(), currency: 'INR', rows,
       totalsBySite: Array.from(totals.entries()).map(([id, t]) => ({ siteId: id, site: t.site, knownCostValue: format(t.knownCost, 19),
         unresolvedRows: t.unresolvedRows, valuationComplete: t.unresolvedRows === 0,
         quantities: Array.from(t.quantities.entries()).map(([unit, quantity]) => ({ unit, quantity: format(quantity, 12) })) })),

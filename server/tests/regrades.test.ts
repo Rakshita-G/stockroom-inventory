@@ -116,7 +116,7 @@ async function balance(f: F, grade: 'GOOD' | 'SECONDS' | 'SCRAP') {
   const r = await prisma.stockMovement.aggregate({ where: { companyId: f.companyId, itemVariantId: f.itemVariantId, grade }, _sum: { baseQuantity: true } });
   return r._sum.baseQuantity?.toString() ?? '0';
 }
-type Statement = { rows: { grade: string; quantity: string; costValue: string | null; originalCost: string | null; approvedBy: string | null; valuationStatus: string; siteId: string }[];
+type Statement = { company: { id: string; name: string }; sites: { id: string; name: string; code: string }[]; rows: { grade: string; quantity: string; costValue: string | null; originalCost: string | null; approvedBy: string | null; valuationStatus: string; siteId: string }[];
   totalsBySite: { knownCostValue: string; valuationComplete: boolean }[] };
 async function statement(f: F, suffix = '') {
   const r = await get('/seconds-scrap-statement' + suffix, f.token);
@@ -199,7 +199,10 @@ test('invalid reason, unverified cost, foreign references and generic regrade ar
     await opening(other, '20');
     const high = await request(other, payload(await verified(other), '21'));
     assert.equal((await approve(f, high.id)).status, 404);
-    assert.equal((await statement(f)).rows.some(row => row.siteId === other.siteId), false);
+    const scopedReport = await statement(f);
+    assert.equal(scopedReport.company.id, f.companyId);
+    assert.equal(scopedReport.sites.some(site => site.id === other.siteId), false);
+    assert.equal(scopedReport.rows.some(row => row.siteId === other.siteId), false);
     assert.equal((await get('/seconds-scrap-statement?siteId=' + other.siteId, f.token)).status, 403);
   } finally { await f.cleanup(); await other.cleanup(); }
 });
