@@ -1,4 +1,3 @@
-
 import { Router } from 'express';
 import { Prisma } from '../generated/prisma/client.js';
 import { prisma } from '../lib/prisma.js';
@@ -21,6 +20,14 @@ function requiredString(value: unknown, field: string): string {
     throw new ApiError(400, `${field} is required.`);
   }
   return value.trim();
+}
+
+function parseGrade(value: unknown): 'GOOD' | 'SECONDS' | 'SCRAP' {
+  const grade = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (grade !== 'GOOD' && grade !== 'SECONDS' && grade !== 'SCRAP') {
+    throw new ApiError(400, 'grade must be GOOD, SECONDS or SCRAP.');
+  }
+  return grade;
 }
 
 function parseQuantity(value: unknown): Prisma.Decimal {
@@ -70,6 +77,7 @@ async function getSystemQuantity(
   locationId: string,
   itemVariantId: string,
   unit: string,
+  grade: 'GOOD' | 'SECONDS' | 'SCRAP',
 ): Promise<Prisma.Decimal> {
   const result = await tx.stockMovement.aggregate({
     where: {
@@ -78,6 +86,7 @@ async function getSystemQuantity(
       locationId,
       itemVariantId,
       baseUnit: unit,
+      grade,
     },
     _sum: { baseQuantity: true },
   });
@@ -99,6 +108,7 @@ router.post('/stock-counts', async (req, res) => {
     const locationId = requiredString(body.locationId, 'locationId');
     const itemVariantId = requiredString(body.itemVariantId, 'itemVariantId');
     const countedQuantity = parseQuantity(body.countedQuantity);
+    const grade = parseGrade(body.grade === undefined ? 'GOOD' : body.grade);
 
     const result = await prisma.$transaction(
       async tx => {
@@ -136,6 +146,7 @@ router.post('/stock-counts', async (req, res) => {
           locationId,
           itemVariantId,
           unit,
+          grade,
         );
 
         const difference = countedQuantity.minus(systemQuantity);
@@ -152,6 +163,7 @@ router.post('/stock-counts', async (req, res) => {
             itemVariantId,
             actorId,
             countedQuantity,
+            grade,
             systemQuantity,
             difference,
             unit,
@@ -208,6 +220,10 @@ router.post('/stock-counts/:id/approve', async (req, res) => {
           throw new ApiError(409, 'Only pending counts can be approved.');
         }
 
+        if (count.grade === 'UNCLASSIFIED') {
+          throw new ApiError(409, 'Historical unclassified counts cannot be approved; create a new grade-specific count after reconciliation.');
+        }
+
         await assertActorAssigned(
           tx,
           companyId,
@@ -223,6 +239,7 @@ router.post('/stock-counts/:id/approve', async (req, res) => {
           count.locationId,
           count.itemVariantId,
           count.unit,
+          count.grade,
         );
 
         if (!currentQuantity.equals(count.systemQuantity)) {
@@ -244,6 +261,7 @@ router.post('/stock-counts/:id/approve', async (req, res) => {
             itemVariantId: count.itemVariantId,
             actorId: approverId,
             movementType: 'ADJUSTMENT',
+            grade: count.grade,
             quantity: count.difference,
             unit: count.unit,
             baseQuantity: count.difference,

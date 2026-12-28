@@ -27,10 +27,11 @@ model Company {
 }
 
 model Site {
-  id        String @id @default(uuid())
-  companyId String @map("company_id")
-  name      String
-  code      String
+  id            String  @id @default(uuid())
+  companyId     String  @map("company_id")
+  name          String
+  code          String
+  isCuttingYard Boolean @default(false) @map("is_cutting_yard")
 
   company          Company         @relation(fields: [companyId], references: [id])
   locations        Location[]
@@ -56,6 +57,7 @@ model Location {
   stockMovements       StockMovement[]
   stockCounts          StockCount[]
   purchaseReceiptLines PurchaseReceiptLine[]
+  regradeCostEvidence  RegradeCostEvidence[]
 
   @@unique([companyId, siteId, id])
   @@unique([companyId, siteId, code])
@@ -91,6 +93,13 @@ model Staff {
   stockCountsCreated  StockCount[]      @relation("StockCountActor")
   stockCountsApproved StockCount[]      @relation("StockCountApprover")
   purchaseReceipts    PurchaseReceipt[] @relation("PurchaseReceiptActor")
+
+  cuttingProfiles      CuttingProfile[]      @relation("CuttingProfileApprover")
+  offcutSales          OffcutSale[]          @relation("OffcutSaleActor")
+  offcutObservations   OffcutObservation[]   @relation("OffcutObservationActor")
+  recordedRegradeCosts RegradeCostEvidence[] @relation("RegradeCostRecorder")
+  requestedRegrades    RegradeRequest[]      @relation("RegradeRequester")
+  approvedRegrades     RegradePosting[]      @relation("RegradeApprover")
 
   @@unique([companyId, id])
   @@unique([companyId, employeeCode])
@@ -130,6 +139,9 @@ model ItemVariant {
   stockCounts        StockCount[]
   purchaseOrderLines PurchaseOrderLine[]
 
+  cuttingProfiles     CuttingProfile[]
+  regradeCostEvidence RegradeCostEvidence[]
+
   @@unique([companyId, code])
   @@unique([companyId, id])
   @@map("item_variants")
@@ -159,6 +171,14 @@ model UnitConversion {
   @@map("unit_conversions")
 }
 
+// Physical stock condition, not a material specification such as FE500.
+enum StockGrade {
+  GOOD
+  SECONDS
+  SCRAP
+  UNCLASSIFIED
+}
+
 model StockMovement {
   id            String @id @default(uuid())
   companyId     String @map("company_id")
@@ -167,16 +187,17 @@ model StockMovement {
   itemVariantId String @map("item_variant_id")
   actorId       String @map("actor_id")
 
-  movementType     String   @map("movement_type")
-  quantity         Decimal  @db.Decimal(24, 12)
+  grade            StockGrade @default(GOOD)
+  movementType     String     @map("movement_type")
+  quantity         Decimal    @db.Decimal(24, 12)
   unit             String
-  baseQuantity     Decimal  @map("base_quantity") @db.Decimal(24, 12)
-  baseUnit         String   @map("base_unit")
-  conversionFactor Decimal  @map("conversion_factor") @db.Decimal(24, 12)
-  idempotencyKey   String?  @map("idempotency_key")
+  baseQuantity     Decimal    @map("base_quantity") @db.Decimal(24, 12)
+  baseUnit         String     @map("base_unit")
+  conversionFactor Decimal    @map("conversion_factor") @db.Decimal(24, 12)
+  idempotencyKey   String?    @map("idempotency_key")
   reference        String?
-  createdAt        DateTime @default(now()) @map("created_at")
-  unitConversionId String?  @map("unit_conversion_id")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  unitConversionId String?    @map("unit_conversion_id")
 
   company             Company              @relation(fields: [companyId], references: [id])
   site                Site                 @relation(fields: [companyId, siteId], references: [companyId, id])
@@ -187,9 +208,15 @@ model StockMovement {
   unitConversion      UnitConversion?      @relation(fields: [companyId, itemVariantId, unitConversionId], references: [companyId, itemVariantId, id])
   stockCount          StockCount?
 
+  cuttingOperation CuttingOperation?
+  regradeRequestId String?           @map("regrade_request_id")
+  regradeRequest   RegradeRequest?   @relation(fields: [companyId, regradeRequestId], references: [companyId, id], onDelete: Restrict, map: "stock_movements_regrade_request_fkey")
+
+  @@unique([companyId, regradeRequestId, grade], map: "stock_movements_regrade_grade_key")
   @@unique([companyId, id])
   @@unique([companyId, idempotencyKey])
   @@index([companyId, itemVariantId, siteId, locationId])
+  @@index([companyId, itemVariantId, locationId, grade], map: "stock_movements_company_item_location_grade_idx")
   @@index([companyId, siteId, locationId, createdAt])
   @@index([companyId, actorId])
   @@map("stock_movements")
@@ -276,21 +303,22 @@ model PurchaseReceiptLine {
 }
 
 model StockCount {
-  id                   String    @id @default(uuid())
-  companyId            String    @map("company_id")
-  siteId               String    @map("site_id")
-  locationId           String    @map("location_id")
-  itemVariantId        String    @map("item_variant_id")
-  actorId              String    @map("actor_id")
-  countedQuantity      Decimal   @map("counted_quantity") @db.Decimal(24, 12)
-  systemQuantity       Decimal   @map("system_quantity") @db.Decimal(24, 12)
-  difference           Decimal   @db.Decimal(24, 12)
+  id                   String     @id @default(uuid())
+  companyId            String     @map("company_id")
+  siteId               String     @map("site_id")
+  locationId           String     @map("location_id")
+  itemVariantId        String     @map("item_variant_id")
+  actorId              String     @map("actor_id")
+  grade                StockGrade @default(GOOD)
+  countedQuantity      Decimal    @map("counted_quantity") @db.Decimal(24, 12)
+  systemQuantity       Decimal    @map("system_quantity") @db.Decimal(24, 12)
+  difference           Decimal    @db.Decimal(24, 12)
   unit                 String
-  status               String    @default("PENDING")
-  approvedById         String?   @map("approved_by_id")
-  approvedAt           DateTime? @map("approved_at")
-  adjustmentMovementId String?   @unique @map("adjustment_movement_id")
-  createdAt            DateTime  @default(now()) @map("created_at")
+  status               String     @default("PENDING")
+  approvedById         String?    @map("approved_by_id")
+  approvedAt           DateTime?  @map("approved_at")
+  adjustmentMovementId String?    @unique @map("adjustment_movement_id")
+  createdAt            DateTime   @default(now()) @map("created_at")
 
   company            Company        @relation(fields: [companyId], references: [id])
   site               Site           @relation(fields: [companyId, siteId], references: [companyId, id])
@@ -319,4 +347,188 @@ model ImportSource {
 
   @@unique([companyId, sourceId])
   @@map("import_sources")
+}
+
+// Cutting profiles are immutable versions of approved item-specific information.
+// The latest version is used for new cuts. Existing cuts keep their original profile.
+enum CuttingMaterial {
+  TMT
+  PIPE
+}
+
+model CuttingProfile {
+  id                String          @id @default(uuid())
+  companyId         String          @map("company_id")
+  itemVariantId     String          @map("item_variant_id")
+  material          CuttingMaterial
+  fullLengthM       Decimal         @map("full_length_m") @db.Decimal(12, 6)
+  standardKgPerM    Decimal?        @map("standard_kg_per_m") @db.Decimal(12, 6)
+  approvalReference String          @map("approval_reference")
+  approvedById      String          @map("approved_by_id")
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  itemVariant ItemVariant        @relation(fields: [companyId, itemVariantId], references: [companyId, id], onDelete: Restrict)
+  approvedBy  Staff              @relation("CuttingProfileApprover", fields: [companyId, approvedById], references: [companyId, id], onDelete: Restrict)
+  cuts        CuttingOperation[]
+
+  @@unique([companyId, itemVariantId, id], map: "cutting_profiles_company_item_id_key")
+  @@index([companyId, itemVariantId, createdAt], map: "cutting_profiles_lookup_idx")
+  @@map("cutting_profiles")
+}
+
+// The full original piece is withdrawn from the normal ledger exactly once.
+// The issued lengths and the remainder reconcile to that withdrawal.
+model CuttingOperation {
+  id                String      @id @default(uuid())
+  companyId         String      @map("company_id")
+  itemVariantId     String      @map("item_variant_id")
+  profileId         String      @map("profile_id")
+  sourceMovementId  String      @map("source_movement_id")
+  idempotencyKey    String      @map("idempotency_key")
+  fingerprint       String
+  reference         String
+  cutLengthsM       Json        @map("cut_lengths_m")
+  fullLengthM       Decimal     @map("full_length_m") @db.Decimal(12, 6)
+  issuedLengthM     Decimal     @map("issued_length_m") @db.Decimal(12, 6)
+  remainderLengthM  Decimal     @map("remainder_length_m") @db.Decimal(12, 6)
+  minimumOffcutM    Decimal     @map("minimum_offcut_m") @db.Decimal(12, 6)
+  fullWeightKg      Decimal?    @map("full_weight_kg") @db.Decimal(24, 12)
+  issuedWeightKg    Decimal?    @map("issued_weight_kg") @db.Decimal(24, 12)
+  remainderWeightKg Decimal?    @map("remainder_weight_kg") @db.Decimal(24, 12)
+  remainderGrade    StockGrade? @map("remainder_grade")
+  remainderNote     String?     @map("remainder_note")
+  createdAt         DateTime    @default(now()) @map("created_at")
+
+  profile        CuttingProfile @relation(fields: [companyId, itemVariantId, profileId], references: [companyId, itemVariantId, id], onDelete: Restrict)
+  sourceMovement StockMovement  @relation(fields: [companyId, sourceMovementId], references: [companyId, id], onDelete: Restrict)
+  offcut         Offcut?
+
+  @@unique([companyId, id], map: "cutting_operations_company_id_key")
+  @@unique([companyId, sourceMovementId], map: "cutting_operations_source_key")
+  @@unique([companyId, idempotencyKey], map: "cutting_operations_idempotency_key")
+  @@map("cutting_operations")
+}
+
+// An offcut is its own stock piece. It is never a fractional full piece.
+// Its item, yard location, actor and original withdrawal are available via cuttingOperation.
+model Offcut {
+  id                 String     @id @default(uuid())
+  companyId          String     @map("company_id")
+  cuttingOperationId String     @map("cutting_operation_id")
+  lengthM            Decimal    @map("length_m") @db.Decimal(12, 6)
+  standardWeightKg   Decimal?   @map("standard_weight_kg") @db.Decimal(24, 12)
+  grade              StockGrade
+  createdAt          DateTime   @default(now()) @map("created_at")
+
+  cuttingOperation CuttingOperation    @relation(fields: [companyId, cuttingOperationId], references: [companyId, id], onDelete: Restrict)
+  sale             OffcutSale?
+  observations     OffcutObservation[]
+
+  @@unique([companyId, id], map: "offcuts_company_id_key")
+  @@unique([companyId, cuttingOperationId], map: "offcuts_cutting_operation_key")
+  @@index([companyId, grade, lengthM], map: "offcuts_search_idx")
+  @@map("offcuts")
+}
+
+// A sale consumes the offcut once, not another full piece.
+// The unique offcut relation protects concurrent and repeated sales.
+model OffcutSale {
+  id             String   @id @default(uuid())
+  companyId      String   @map("company_id")
+  offcutId       String   @map("offcut_id")
+  actorId        String   @map("actor_id")
+  idempotencyKey String   @map("idempotency_key")
+  reference      String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  offcut Offcut @relation(fields: [companyId, offcutId], references: [companyId, id], onDelete: Restrict)
+  actor  Staff  @relation("OffcutSaleActor", fields: [companyId, actorId], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([companyId, offcutId], map: "offcut_sales_offcut_key")
+  @@unique([companyId, idempotencyKey], map: "offcut_sales_idempotency_key")
+  @@map("offcut_sales")
+}
+
+// Physical count observations are audit records, not automatic write-offs.
+model OffcutObservation {
+  id             String   @id @default(uuid())
+  sequence       Int      @unique(map: "offcut_observations_sequence_key") @default(autoincrement())
+  companyId      String   @map("company_id")
+  offcutId       String   @map("offcut_id")
+  actorId        String   @map("actor_id")
+  idempotencyKey String   @map("idempotency_key")
+  present        Boolean
+  note           String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  offcut Offcut @relation(fields: [companyId, offcutId], references: [companyId, id], onDelete: Restrict)
+  actor  Staff  @relation("OffcutObservationActor", fields: [companyId, actorId], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([companyId, idempotencyKey], map: "offcut_observations_idempotency_key")
+  @@index([companyId, offcutId, createdAt], map: "offcut_observations_lookup_idx")
+  @@map("offcut_observations")
+}
+
+// Documented per-receipt cost evidence; never an inferred cost from an item name.
+model RegradeCostEvidence {
+  id               String   @id @default(uuid())
+  companyId        String   @map("company_id")
+  siteId           String   @map("site_id")
+  locationId       String   @map("location_id")
+  itemVariantId    String   @map("item_variant_id")
+  recordedById     String   @map("recorded_by_id")
+  baseUnit         String   @map("base_unit")
+  unitCost         Decimal  @map("unit_cost") @db.Decimal(18, 6)
+  verifiedQuantity Decimal  @map("verified_quantity") @db.Decimal(24, 12)
+  sourceReference  String   @map("source_reference")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  location    Location         @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id], onDelete: Restrict)
+  itemVariant ItemVariant      @relation(fields: [companyId, itemVariantId], references: [companyId, id], onDelete: Restrict)
+  recordedBy  Staff            @relation("RegradeCostRecorder", fields: [companyId, recordedById], references: [companyId, id], onDelete: Restrict)
+  requests    RegradeRequest[]
+
+  @@unique([companyId, id], map: "regrade_cost_company_id_key")
+  @@unique([companyId, itemVariantId, siteId, locationId, sourceReference], map: "regrade_cost_source_key")
+  @@map("regrade_cost_evidence")
+}
+
+model RegradeRequest {
+  id                    String     @id @default(uuid())
+  companyId             String     @map("company_id")
+  costEvidenceId        String     @map("cost_evidence_id")
+  requesterId           String     @map("requester_id")
+  quantity              Decimal    @db.Decimal(24, 12)
+  targetGrade           StockGrade @map("target_grade")
+  reason                String
+  note                  String?
+  originalCost          Decimal    @map("original_cost") @db.Decimal(42, 18)
+  requiresAdminApproval Boolean    @map("requires_admin_approval")
+  idempotencyKey        String     @map("idempotency_key")
+  fingerprint           String
+  createdAt             DateTime   @default(now()) @map("created_at")
+
+  costEvidence RegradeCostEvidence @relation(fields: [companyId, costEvidenceId], references: [companyId, id], onDelete: Restrict)
+  requester    Staff               @relation("RegradeRequester", fields: [companyId, requesterId], references: [companyId, id], onDelete: Restrict)
+  posting      RegradePosting?
+  movements    StockMovement[]
+
+  @@unique([companyId, id], map: "regrade_requests_company_id_key")
+  @@unique([companyId, idempotencyKey], map: "regrade_requests_idempotency_key")
+  @@map("regrade_requests")
+}
+
+model RegradePosting {
+  id           String   @id @default(uuid())
+  companyId    String   @map("company_id")
+  requestId    String   @map("request_id")
+  approvedById String   @map("approved_by_id")
+  approvalMode String   @map("approval_mode")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  request    RegradeRequest @relation(fields: [companyId, requestId], references: [companyId, id], onDelete: Restrict)
+  approvedBy Staff          @relation("RegradeApprover", fields: [companyId, approvedById], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([companyId, requestId], map: "regrade_postings_request_key")
+  @@map("regrade_postings")
 }

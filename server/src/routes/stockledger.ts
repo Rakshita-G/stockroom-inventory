@@ -1,4 +1,3 @@
-
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { authenticate, type AuthenticatedRequest } from '../lib/auth.js';
@@ -6,6 +5,12 @@ import { authenticate, type AuthenticatedRequest } from '../lib/auth.js';
 const router = Router();
 router.use(authenticate);
 const DECIMAL_SCALE = 1_000_000_000_000n;
+
+function parseGrade(value: unknown): 'GOOD' | 'SECONDS' | 'SCRAP' | null {
+  if (typeof value !== 'string') return null;
+  const grade = value.trim().toUpperCase();
+  return grade === 'GOOD' || grade === 'SECONDS' || grade === 'SCRAP' ? grade : null;
+}
 
 const allowedMovementTypes = [
   'RECEIPT',
@@ -55,6 +60,7 @@ function matchesExistingMovement(
     itemVariantId: string;
     actorId: string;
     movementType: string;
+    grade: string;
     quantity: { toString(): string };
     unit: string;
     baseQuantity: { toString(): string };
@@ -67,6 +73,7 @@ function matchesExistingMovement(
     itemVariantId: string;
     actorId: string;
     movementType: string;
+    grade: string;
     quantity: string;
     unit: string;
     baseQuantity: string;
@@ -79,6 +86,7 @@ function matchesExistingMovement(
     && movement.itemVariantId === expected.itemVariantId
     && movement.actorId === expected.actorId
     && movement.movementType === expected.movementType
+    && movement.grade === expected.grade
     && movement.quantity.toString() === expected.quantity
     && movement.unit.toUpperCase() === expected.unit.toUpperCase()
     && movement.baseQuantity.toString() === expected.baseQuantity
@@ -94,6 +102,7 @@ router.post('/stock-movements', async (req, res) => {
     itemVariantId: string;
     actorId: string;
     movementType: string;
+    grade: string;
     quantity: string;
     unit: string;
     baseQuantity: string;
@@ -111,6 +120,7 @@ router.post('/stock-movements', async (req, res) => {
       unit,
       reference,
       idempotencyKey,
+      grade: requestedGrade,
     } = req.body ?? {};
     const { companyId, staffId: actorId } = auth;
 
@@ -144,6 +154,29 @@ router.post('/stock-movements', async (req, res) => {
       });
     }
 
+    // Ordinary receipts retain the existing GOOD default. Opening stock
+    // must explicitly state a verified grade; do not infer it from source data.
+    const grade = parseGrade(
+      requestedGrade === undefined && movementTypeText !== 'OPENING_STOCK'
+        ? 'GOOD'
+        : requestedGrade,
+    );
+    if (!grade) {
+      return res.status(400).json({
+        error: 'grade must be GOOD, SECONDS or SCRAP; opening stock requires an explicit grade.',
+      });
+    }
+
+    // Regrading needs paired, approved movements; never accept a standalone
+    // REGRADE entry through this generic endpoint.
+    if (movementTypeText === 'REGRADE') {
+      return res.status(400).json({ error: 'Regrading requires the dedicated approval workflow.' });
+    }
+
+    if (movementTypeText === 'ISSUE' && grade !== 'GOOD') {
+      return res.status(400).json({ error: 'Only GOOD stock can be issued as normal stock.' });
+    }
+
     const unitText = unit.trim();
     const parsedQuantity = parseDecimal(quantity);
     if (!parsedQuantity || parsedQuantity.scaled === 0n) {
@@ -154,6 +187,10 @@ router.post('/stock-movements', async (req, res) => {
     if (['RECEIPT', 'TRANSFER_RECEIPT', 'OPENING_STOCK'].includes(movementTypeText)
       && parsedQuantity.scaled < 0n) {
       return res.status(400).json({ error: `${movementTypeText} quantity must be positive.` });
+    }
+    if (['ISSUE', 'TRANSFER_DISPATCH', 'APPROVED_WRITE_OFF'].includes(movementTypeText)
+      && parsedQuantity.scaled > 0n) {
+      return res.status(400).json({ error: `${movementTypeText} quantity must be negative.` });
     }
     const quantityText = parsedQuantity.text;
     const idempotencyKeyText =
@@ -225,6 +262,7 @@ router.post('/stock-movements', async (req, res) => {
       itemVariantId,
       actorId,
       movementType: movementTypeText,
+      grade,
       quantity: quantityText,
       unit: unitText,
       baseQuantity,
@@ -288,6 +326,7 @@ router.post('/stock-movements', async (req, res) => {
         itemVariantId,
         actorId,
         movementType: movementTypeText,
+        grade,
         quantity: quantityText,
         unit: unitText,
         baseQuantity,
@@ -390,7 +429,7 @@ router.get('/stock-movements', async (req, res) => {
   }
 });
 
-// Calculate stock-on-hand separately for each unit
+// Showroom stock-on-hand: only GOOD stock, separately for each base unit.
 router.get('/stock-on-hand', async (req, res) => {
   try {
     const companyId = (req as AuthenticatedRequest).auth!.companyId;
@@ -416,24 +455,51 @@ router.get('/stock-on-hand', async (req, res) => {
         ? req.query.siteId
         : undefined;
 
-    const balances = await prisma.stockMovement.groupBy({
+    const [balances, offcutRows] = await prisma.$transaction([prisma.stockMovement.groupBy({
       by: ['baseUnit'],
+      orderBy: { baseUnit: 'asc' },
       where: {
         companyId,
+        grade: 'GOOD',
         itemVariantId,
         locationId,
         ...(siteId ? { siteId } : {}),
       },
       _sum: { baseQuantity: true },
-    });
+    }), prisma.offcut.findMany({
+      where: {
+        companyId,
+        sale: { is: null },
+        grade: 'GOOD',
+        cuttingOperation: { sourceMovement: {
+          itemVariantId, locationId, ...(siteId ? { siteId } : {}),
+        } },
+      },
+      include: {
+        observations: { orderBy: { sequence: 'desc' }, take: 1 },
+      },
+      orderBy: [{ lengthM: 'asc' }, { id: 'asc' }],
+    })], { isolationLevel: 'RepeatableRead' });
+
+    const offcuts = offcutRows.filter(row => row.observations[0]?.present !== false).map(row => ({
+      id: row.id,
+      cuttingOperationId: row.cuttingOperationId,
+      grade: row.grade,
+      quantity: 1,
+      lengthM: row.lengthM.toString(),
+      standardWeightKg: row.standardWeightKg?.toString() ?? null,
+      sellable: row.grade === 'GOOD' && row.observations[0]?.present !== false,
+      missingRequiresReconciliation: row.observations[0]?.present === false,
+    }));
 
     return res.json({
       companyId,
       itemVariantId,
       locationId,
+      offcuts, // Separate physical pieces; never add these to full-piece quantities.
       balances: balances.map(row => ({
         unit: row.baseUnit,
-        quantity: row._sum.baseQuantity?.toString() ?? '0',
+        quantity: row._sum?.baseQuantity?.toString() ?? '0',
       })),
     });
   } catch (error) {
@@ -442,6 +508,74 @@ router.get('/stock-on-hand', async (req, res) => {
     return res.status(500).json({
       error: 'Failed to calculate stock balance.',
     });
+  }
+});
+
+// Physical stock report includes every grade, but explicitly labels
+// the quantity's eligibility for normal showroom stock.
+router.get('/stock-by-grade', async (req, res) => {
+  try {
+    const companyId = (req as AuthenticatedRequest).auth!.companyId;
+    const itemVariantId = typeof req.query.itemVariantId === 'string'
+      ? req.query.itemVariantId : '';
+    const locationId = typeof req.query.locationId === 'string'
+      ? req.query.locationId : '';
+    const siteId = typeof req.query.siteId === 'string' ? req.query.siteId : undefined;
+
+    if (!itemVariantId || !locationId) {
+      return res.status(400).json({ error: 'itemVariantId and locationId are required.' });
+    }
+
+    const [balances, offcutRows] = await prisma.$transaction([prisma.stockMovement.groupBy({
+      by: ['baseUnit', 'grade'],
+      orderBy: [{ baseUnit: 'asc' }, { grade: 'asc' }],
+      where: {
+        companyId,
+        itemVariantId,
+        locationId,
+        ...(siteId ? { siteId } : {}),
+      },
+      _sum: { baseQuantity: true },
+    }), prisma.offcut.findMany({
+      where: {
+        companyId,
+        sale: { is: null },
+        cuttingOperation: { sourceMovement: {
+          itemVariantId, locationId, ...(siteId ? { siteId } : {}),
+        } },
+      },
+      include: {
+        observations: { orderBy: { sequence: 'desc' }, take: 1 },
+      },
+      orderBy: [{ lengthM: 'asc' }, { id: 'asc' }],
+    })], { isolationLevel: 'RepeatableRead' });
+
+    const offcuts = offcutRows.map(row => ({
+      id: row.id,
+      cuttingOperationId: row.cuttingOperationId,
+      grade: row.grade,
+      quantity: 1,
+      lengthM: row.lengthM.toString(),
+      standardWeightKg: row.standardWeightKg?.toString() ?? null,
+      sellable: row.grade === 'GOOD' && row.observations[0]?.present !== false,
+      missingRequiresReconciliation: row.observations[0]?.present === false,
+    }));
+
+    return res.json({
+      companyId,
+      itemVariantId,
+      locationId,
+      offcuts, // Separate physical pieces; never add these to full-piece quantities.
+      balances: balances.map(row => ({
+        grade: row.grade,
+        unit: row.baseUnit,
+        quantity: row._sum?.baseQuantity?.toString() ?? '0',
+        countsAsGoodStock: row.grade === 'GOOD',
+      })),
+    });
+  } catch (error) {
+    console.error('Stock grade report error:', error);
+    return res.status(500).json({ error: 'Failed to calculate stock by grade.' });
   }
 });
 
