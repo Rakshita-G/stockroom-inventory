@@ -455,8 +455,9 @@ router.get('/stock-on-hand', async (req, res) => {
         ? req.query.siteId
         : undefined;
 
-    const balances = await prisma.stockMovement.groupBy({
+    const [balances, offcutRows] = await prisma.$transaction([prisma.stockMovement.groupBy({
       by: ['baseUnit'],
+      orderBy: { baseUnit: 'asc' },
       where: {
         companyId,
         grade: 'GOOD',
@@ -465,15 +466,40 @@ router.get('/stock-on-hand', async (req, res) => {
         ...(siteId ? { siteId } : {}),
       },
       _sum: { baseQuantity: true },
-    });
+    }), prisma.offcut.findMany({
+      where: {
+        companyId,
+        sale: { is: null },
+        grade: 'GOOD',
+        cuttingOperation: { sourceMovement: {
+          itemVariantId, locationId, ...(siteId ? { siteId } : {}),
+        } },
+      },
+      include: {
+        observations: { orderBy: { sequence: 'desc' }, take: 1 },
+      },
+      orderBy: [{ lengthM: 'asc' }, { id: 'asc' }],
+    })], { isolationLevel: 'RepeatableRead' });
+
+    const offcuts = offcutRows.filter(row => row.observations[0]?.present !== false).map(row => ({
+      id: row.id,
+      cuttingOperationId: row.cuttingOperationId,
+      grade: row.grade,
+      quantity: 1,
+      lengthM: row.lengthM.toString(),
+      standardWeightKg: row.standardWeightKg?.toString() ?? null,
+      sellable: row.grade === 'GOOD' && row.observations[0]?.present !== false,
+      missingRequiresReconciliation: row.observations[0]?.present === false,
+    }));
 
     return res.json({
       companyId,
       itemVariantId,
       locationId,
+      offcuts, // Separate physical pieces; never add these to full-piece quantities.
       balances: balances.map(row => ({
         unit: row.baseUnit,
-        quantity: row._sum.baseQuantity?.toString() ?? '0',
+        quantity: row._sum?.baseQuantity?.toString() ?? '0',
       })),
     });
   } catch (error) {
@@ -500,8 +526,9 @@ router.get('/stock-by-grade', async (req, res) => {
       return res.status(400).json({ error: 'itemVariantId and locationId are required.' });
     }
 
-    const balances = await prisma.stockMovement.groupBy({
+    const [balances, offcutRows] = await prisma.$transaction([prisma.stockMovement.groupBy({
       by: ['baseUnit', 'grade'],
+      orderBy: [{ baseUnit: 'asc' }, { grade: 'asc' }],
       where: {
         companyId,
         itemVariantId,
@@ -509,16 +536,40 @@ router.get('/stock-by-grade', async (req, res) => {
         ...(siteId ? { siteId } : {}),
       },
       _sum: { baseQuantity: true },
-    });
+    }), prisma.offcut.findMany({
+      where: {
+        companyId,
+        sale: { is: null },
+        cuttingOperation: { sourceMovement: {
+          itemVariantId, locationId, ...(siteId ? { siteId } : {}),
+        } },
+      },
+      include: {
+        observations: { orderBy: { sequence: 'desc' }, take: 1 },
+      },
+      orderBy: [{ lengthM: 'asc' }, { id: 'asc' }],
+    })], { isolationLevel: 'RepeatableRead' });
+
+    const offcuts = offcutRows.map(row => ({
+      id: row.id,
+      cuttingOperationId: row.cuttingOperationId,
+      grade: row.grade,
+      quantity: 1,
+      lengthM: row.lengthM.toString(),
+      standardWeightKg: row.standardWeightKg?.toString() ?? null,
+      sellable: row.grade === 'GOOD' && row.observations[0]?.present !== false,
+      missingRequiresReconciliation: row.observations[0]?.present === false,
+    }));
 
     return res.json({
       companyId,
       itemVariantId,
       locationId,
+      offcuts, // Separate physical pieces; never add these to full-piece quantities.
       balances: balances.map(row => ({
         grade: row.grade,
         unit: row.baseUnit,
-        quantity: row._sum.baseQuantity?.toString() ?? '0',
+        quantity: row._sum?.baseQuantity?.toString() ?? '0',
         countsAsGoodStock: row.grade === 'GOOD',
       })),
     });

@@ -4,6 +4,7 @@ import stockLedgerRouter from './routes/stockledger.js';
 import receivingRouter from './routes/receiving.js';
 import authRouter from './routes/auth.js';
 import countsRouter from './routes/counts.js';
+import offcutsRouter from './routes/offcuts.js';
 
 export const app = express();
 
@@ -18,3 +19,4 @@ app.use('/api/auth', authRouter);
 app.use('/api', stockLedgerRouter);
 app.use('/api', receivingRouter);
 app.use('/api', countsRouter);
+app.use('/api', offcutsRouter);
