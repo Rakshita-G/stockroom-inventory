@@ -11,14 +11,20 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:status": "prisma migrate status",
     "prisma:deploy": "prisma migrate deploy",
-    "staff:set-password": "tsx scripts/set-staff-password.ts",
-    "test": "tsx --test tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts"
+    "loader:worker": "tsx src/workers/dataLoader.worker.ts",
+    "loader:import": "tsx src/queues/importExcelJob.ts",
+    "loader:report": "tsx src/services/testImportReport.ts",
+    "test": "tsx --test --test-concurrency=1 tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts",
+    "staff:set-password": "tsx scripts/set-staff-password.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "bullmq": "^6.7.14",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "ioredis": "^6.2.0",
+    "read-excel-file": "^9.3.28"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

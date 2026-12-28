@@ -4,6 +4,7 @@ dist/
 .env.*
 !.env.example
 *.log
+
 # Confidential client data and reports
 server/reports/
 server/imports/

@@ -21,6 +21,7 @@ model Company {
   stockCounts      StockCount[]
   purchaseOrders   PurchaseOrder[]
   purchaseReceipts PurchaseReceipt[]
+  importSources    ImportSource[]
 
   @@map("companies")
 }
@@ -303,4 +304,19 @@ model StockCount {
   @@index([companyId, siteId, status])
   @@index([companyId, itemVariantId, locationId])
   @@map("stock_counts")
+}
+
+// Tracks imported source files and prevents importing
+// a modified file under the same source identifier.
+model ImportSource {
+  id          String   @id @default(uuid())
+  companyId   String   @map("company_id")
+  sourceId    String   @map("source_id")
+  fingerprint String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, sourceId])
+  @@map("import_sources")
 }
