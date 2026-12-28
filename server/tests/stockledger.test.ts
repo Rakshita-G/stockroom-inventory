@@ -151,19 +151,68 @@ test('a signed-in company cannot read or write another company ledger', async ()
   const own = await createFixture();
   const foreign = await createFixture();
   try {
-    const foreignOpening = await createMovement(foreign, {
-      movementType: 'OPENING_STOCK',
-      quantity: '9',
-      idempotencyKey: `opening:${randomUUID()}:foreign`,
+    for (const [fixture, quantity] of [[own, '10'], [foreign, '9']] as const) {
+      const opening = await createMovement(fixture, {
+        movementType: 'OPENING_STOCK',
+        quantity,
+        idempotencyKey: `opening:${randomUUID()}`,
+      });
+      assert.equal(opening.status, 201);
+    }
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        companyId: own.companyId,
+        employeeCode: own.employeeCode,
+        password: 'Test-password-123!',
+      }),
     });
-    assert.equal(foreignOpening.status, 201);
+    assert.equal(login.status, 200);
+    const { accessToken } = await login.json() as { accessToken: string };
+    assert.ok(accessToken);
+    const headers = { authorization: `Bearer ${accessToken}` };
+
+    const stockUrl = (fixture: Awaited<ReturnType<typeof createFixture>>) =>
+      `${baseUrl}/api/stock-on-hand?companyId=${fixture.companyId}&itemVariantId=${fixture.itemVariantId}&locationId=${fixture.locationId}&siteId=${fixture.siteId}`;
+
+    const ownStock = await fetch(stockUrl(own), { headers });
+    assert.equal(ownStock.status, 200);
+    const ownBalance = await ownStock.json() as { companyId: string; balances: unknown[] };
+    assert.equal(ownBalance.companyId, own.companyId);
+    assert.deepEqual(ownBalance.balances, [{ unit: 'KG', quantity: '10' }]);
+
+    const foreignStock = await fetch(stockUrl(foreign), {
+      headers: { authorization: `Bearer ${foreign.accessToken}` },
+    });
+    assert.equal(foreignStock.status, 200);
+    const foreignBalance = await foreignStock.json() as { companyId: string; balances: unknown[] };
+    assert.equal(foreignBalance.companyId, foreign.companyId);
+    assert.deepEqual(foreignBalance.balances, [{ unit: 'KG', quantity: '9' }]);
+
+    const blockedStock = await fetch(stockUrl(foreign), { headers });
+    assert.equal(blockedStock.status, 200);
+    const blockedBalance = await blockedStock.json() as { companyId: string; balances: unknown[] };
+    assert.equal(blockedBalance.companyId, own.companyId);
+    assert.deepEqual(blockedBalance.balances, []);
+
+    const foreignRead = await fetch(
+      `${baseUrl}/api/stock-movements?companyId=${foreign.companyId}&itemVariantId=${foreign.itemVariantId}`,
+      { headers },
+    );
+    assert.equal(foreignRead.status, 200);
+    assert.deepEqual(await foreignRead.json(), []);
+
+    const scopedRead = await fetch(`${baseUrl}/api/stock-movements?companyId=${foreign.companyId}`, { headers });
+    assert.equal(scopedRead.status, 200);
+    const movements = await scopedRead.json() as Array<{ companyId: string }>;
+    assert.equal(movements.length, 1);
+    assert.ok(movements.every(movement => movement.companyId === own.companyId));
 
     const foreignPost = await fetch(`${baseUrl}/api/stock-movements`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${own.accessToken}`,
-      },
+      headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify({
         companyId: foreign.companyId,
         siteId: foreign.siteId,
@@ -176,13 +225,6 @@ test('a signed-in company cannot read or write another company ledger', async ()
       }),
     });
     assert.equal(foreignPost.status, 400);
-
-    const read = await fetch(`${baseUrl}/api/stock-movements?companyId=${foreign.companyId}`, {
-      headers: { authorization: `Bearer ${own.accessToken}` },
-    });
-    const movements = await read.json() as Array<{ companyId: string }>;
-    assert.equal(read.status, 200);
-    assert.deepEqual(movements, []);
   } finally {
     await own.cleanup();
     await foreign.cleanup();
