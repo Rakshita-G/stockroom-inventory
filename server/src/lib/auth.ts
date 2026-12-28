@@ -57,7 +57,7 @@ export function issueAccessToken(staffId: string, companyId: string): string {
   return `${unsigned}.${signature(unsigned).toString('base64url')}`;
 }
 
-function verifyAccessToken(token: string): AuthClaims | null {
+export function verifyAccessToken(token: string): AuthClaims | null {
   try {
     const [headerPart, payloadPart, signaturePart, extra] = token.split('.');
     if (!headerPart || !payloadPart || !signaturePart || extra) return null;
@@ -75,7 +75,7 @@ function verifyAccessToken(token: string): AuthClaims | null {
     };
     if (header.alg !== 'HS256' || header.typ !== 'JWT'
       || typeof payload.sub !== 'string' || typeof payload.companyId !== 'string'
-      || typeof payload.exp !== 'number' || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+      || typeof payload.exp !== 'number' || !Number.isSafeInteger(payload.exp) || payload.exp <= Math.floor(Date.now() / 1000)) return null;
     return { staffId: payload.sub, companyId: payload.companyId, expiresAt: payload.exp };
   } catch {
     return null;

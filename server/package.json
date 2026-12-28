@@ -14,7 +14,7 @@
     "loader:worker": "tsx src/workers/dataLoader.worker.ts",
     "loader:import": "tsx src/queues/importExcelJob.ts",
     "loader:report": "tsx src/services/testImportReport.ts",
-    "test": "tsx --test --test-concurrency=1 tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts tests/offcuts.test.ts tests/regrades.test.ts",
+    "test": "tsx --test --test-concurrency=1 tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts tests/offcuts.test.ts tests/regrades.test.ts tests/live-stock.test.ts",
     "staff:set-password": "tsx scripts/set-staff-password.ts"
   },
   "dependencies": {
@@ -24,13 +24,17 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "ioredis": "^6.2.0",
-    "read-excel-file": "^9.3.28"
+    "pg": "^8.16.3",
+    "read-excel-file": "^9.3.28",
+    "socket.io": "^4.8.1"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.25",
     "@types/node": "^22.10.2",
+    "@types/pg": "^8.15.5",
     "prisma": "^6.19.3",
+    "socket.io-client": "^4.8.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
