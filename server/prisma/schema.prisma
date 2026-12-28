@@ -57,6 +57,7 @@ model Location {
   stockMovements       StockMovement[]
   stockCounts          StockCount[]
   purchaseReceiptLines PurchaseReceiptLine[]
+  regradeCostEvidence  RegradeCostEvidence[]
 
   @@unique([companyId, siteId, id])
   @@unique([companyId, siteId, code])
@@ -93,9 +94,12 @@ model Staff {
   stockCountsApproved StockCount[]      @relation("StockCountApprover")
   purchaseReceipts    PurchaseReceipt[] @relation("PurchaseReceiptActor")
 
-  cuttingProfiles    CuttingProfile[]    @relation("CuttingProfileApprover")
-  offcutSales        OffcutSale[]        @relation("OffcutSaleActor")
-  offcutObservations OffcutObservation[] @relation("OffcutObservationActor")
+  cuttingProfiles      CuttingProfile[]      @relation("CuttingProfileApprover")
+  offcutSales          OffcutSale[]          @relation("OffcutSaleActor")
+  offcutObservations   OffcutObservation[]   @relation("OffcutObservationActor")
+  recordedRegradeCosts RegradeCostEvidence[] @relation("RegradeCostRecorder")
+  requestedRegrades    RegradeRequest[]      @relation("RegradeRequester")
+  approvedRegrades     RegradePosting[]      @relation("RegradeApprover")
 
   @@unique([companyId, id])
   @@unique([companyId, employeeCode])
@@ -135,7 +139,8 @@ model ItemVariant {
   stockCounts        StockCount[]
   purchaseOrderLines PurchaseOrderLine[]
 
-  cuttingProfiles CuttingProfile[]
+  cuttingProfiles     CuttingProfile[]
+  regradeCostEvidence RegradeCostEvidence[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -204,7 +209,10 @@ model StockMovement {
   stockCount          StockCount?
 
   cuttingOperation CuttingOperation?
+  regradeRequestId String?           @map("regrade_request_id")
+  regradeRequest   RegradeRequest?   @relation(fields: [companyId, regradeRequestId], references: [companyId, id], onDelete: Restrict, map: "stock_movements_regrade_request_fkey")
 
+  @@unique([companyId, regradeRequestId, grade], map: "stock_movements_regrade_grade_key")
   @@unique([companyId, id])
   @@unique([companyId, idempotencyKey])
   @@index([companyId, itemVariantId, siteId, locationId])
@@ -459,4 +467,68 @@ model OffcutObservation {
   @@unique([companyId, idempotencyKey], map: "offcut_observations_idempotency_key")
   @@index([companyId, offcutId, createdAt], map: "offcut_observations_lookup_idx")
   @@map("offcut_observations")
+}
+
+// Documented per-receipt cost evidence; never an inferred cost from an item name.
+model RegradeCostEvidence {
+  id               String   @id @default(uuid())
+  companyId        String   @map("company_id")
+  siteId           String   @map("site_id")
+  locationId       String   @map("location_id")
+  itemVariantId    String   @map("item_variant_id")
+  recordedById     String   @map("recorded_by_id")
+  baseUnit         String   @map("base_unit")
+  unitCost         Decimal  @map("unit_cost") @db.Decimal(18, 6)
+  verifiedQuantity Decimal  @map("verified_quantity") @db.Decimal(24, 12)
+  sourceReference  String   @map("source_reference")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  location    Location         @relation(fields: [companyId, siteId, locationId], references: [companyId, siteId, id], onDelete: Restrict)
+  itemVariant ItemVariant      @relation(fields: [companyId, itemVariantId], references: [companyId, id], onDelete: Restrict)
+  recordedBy  Staff            @relation("RegradeCostRecorder", fields: [companyId, recordedById], references: [companyId, id], onDelete: Restrict)
+  requests    RegradeRequest[]
+
+  @@unique([companyId, id], map: "regrade_cost_company_id_key")
+  @@unique([companyId, itemVariantId, siteId, locationId, sourceReference], map: "regrade_cost_source_key")
+  @@map("regrade_cost_evidence")
+}
+
+model RegradeRequest {
+  id                    String     @id @default(uuid())
+  companyId             String     @map("company_id")
+  costEvidenceId        String     @map("cost_evidence_id")
+  requesterId           String     @map("requester_id")
+  quantity              Decimal    @db.Decimal(24, 12)
+  targetGrade           StockGrade @map("target_grade")
+  reason                String
+  note                  String?
+  originalCost          Decimal    @map("original_cost") @db.Decimal(42, 18)
+  requiresAdminApproval Boolean    @map("requires_admin_approval")
+  idempotencyKey        String     @map("idempotency_key")
+  fingerprint           String
+  createdAt             DateTime   @default(now()) @map("created_at")
+
+  costEvidence RegradeCostEvidence @relation(fields: [companyId, costEvidenceId], references: [companyId, id], onDelete: Restrict)
+  requester    Staff               @relation("RegradeRequester", fields: [companyId, requesterId], references: [companyId, id], onDelete: Restrict)
+  posting      RegradePosting?
+  movements    StockMovement[]
+
+  @@unique([companyId, id], map: "regrade_requests_company_id_key")
+  @@unique([companyId, idempotencyKey], map: "regrade_requests_idempotency_key")
+  @@map("regrade_requests")
+}
+
+model RegradePosting {
+  id           String   @id @default(uuid())
+  companyId    String   @map("company_id")
+  requestId    String   @map("request_id")
+  approvedById String   @map("approved_by_id")
+  approvalMode String   @map("approval_mode")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  request    RegradeRequest @relation(fields: [companyId, requestId], references: [companyId, id], onDelete: Restrict)
+  approvedBy Staff          @relation("RegradeApprover", fields: [companyId, approvedById], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([companyId, requestId], map: "regrade_postings_request_key")
+  @@map("regrade_postings")
 }
