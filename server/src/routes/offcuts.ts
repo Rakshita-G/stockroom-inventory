@@ -139,6 +139,9 @@ router.post('/cutting-operations', async (req, res) => {
     const itemVariantId = requiredText(req.body?.itemVariantId, 'itemVariantId');
     const idempotencyKey = requiredText(req.body?.idempotencyKey, 'idempotencyKey', 100);
     const reference = requiredText(req.body?.reference, 'delivery slip or cutting reference', 500);
+    // An interactive client may pin the approved profile it displayed.
+    // Older callers remain valid without this field.
+    const expectedProfileId = req.body?.expectedProfileId === undefined ? null : requiredText(req.body.expectedProfileId, 'expectedProfileId');
     if (req.body?.measuredWeightKg !== undefined || req.body?.weightKg !== undefined || req.body?.standardKgPerM !== undefined) {
       bad('Weight is calculated using the approved profile, not request-supplied weights.');
     }
@@ -151,6 +154,7 @@ router.post('/cutting-operations', async (req, res) => {
     const note = optionalText(req.body?.remainderNote, 'remainderNote');
     const fingerprint = createHash('sha256').update(JSON.stringify([
       staffId, siteId, locationId, itemVariantId, canonicalLengths, condition, note, reference,
+      ...(expectedProfileId ? [expectedProfileId] : []),
     ])).digest('hex');
 
     const result = await prisma.$transaction(async tx => {
@@ -172,6 +176,7 @@ router.post('/cutting-operations', async (req, res) => {
         where: { companyId, itemVariantId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
       if (!profile) bad('No approved cutting profile. Configure the client-approved length and weight first.');
+      if (expectedProfileId && profile.id !== expectedProfileId) throw new ApiError(409, 'The approved cutting profile has changed. Refresh and verify the current standard before posting.');
       const full = six(profile.fullLengthM.toFixed(6), 'approved full length');
       if (issuedLength > full) bad('Total issued length exceeds one full piece.');
       const remainder = full - issuedLength;

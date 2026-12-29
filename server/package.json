@@ -12,10 +12,12 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:status": "prisma migrate status",
     "prisma:deploy": "prisma migrate deploy",
+    "loader:workspace": "tsx src/workers/workspaceImport.worker.ts",
     "loader:worker": "tsx src/workers/dataLoader.worker.ts",
     "loader:import": "tsx src/queues/importExcelJob.ts",
     "loader:report": "tsx src/services/testImportReport.ts",
-    "test": "tsx --test --test-concurrency=1 tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts tests/offcuts.test.ts tests/regrades.test.ts tests/live-stock.test.ts",
+    "test": "tsx --test --test-concurrency=1 tests/schema.test.ts tests/stockledger.test.ts tests/purchase-receiving.test.ts tests/offcuts.test.ts tests/regrades.test.ts tests/live-stock.test.ts tests/item-import.test.ts tests/transfers.test.ts",
+    "test:import-queue": "tsx --test tests/item-import.test.ts",
     "staff:set-password": "tsx scripts/set-staff-password.ts"
   },
   "dependencies": {

@@ -64,16 +64,16 @@ const gradeLabels: Record<Grade, string> = { GOOD: 'Good stock', SECONDS: 'Secon
 const grades: Grade[] = ['GOOD', 'SECONDS', 'SCRAP']
 const clock = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' })
 
-export default function LiveStock() {
+export default function LiveStock({ sharedSession, onSignOut }: { sharedSession?: Session; onSignOut?: () => void } = {}) {
   const [companyId, setCompanyId] = useState('')
   const [employeeCode, setEmployeeCode] = useState('')
   const [password, setPassword] = useState('')
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<Session | null>(sharedSession ?? null)
   const [loginBusy, setLoginBusy] = useState(false)
   const [loginError, setLoginError] = useState('')
-  const [siteId, setSiteId] = useState('')
-  const [locationId, setLocationId] = useState('')
-  const [itemId, setItemId] = useState('')
+  const [siteId, setSiteId] = useState(sharedSession?.catalog.sites[0]?.id ?? '')
+  const [locationId, setLocationId] = useState(sharedSession?.catalog.sites[0]?.locations[0]?.id ?? '')
+  const [itemId, setItemId] = useState(sharedSession?.catalog.items[0]?.id ?? '')
   const [search, setSearch] = useState('')
   const [revision, setRevision] = useState(0)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -90,10 +90,11 @@ export default function LiveStock() {
   const token = session?.token
   const currentSession = useRef<string | undefined>(undefined)
   useEffect(() => { activeSite.current = siteId }, [siteId])
-  useEffect(() => { currentSession.current = token }, [token])
+  useEffect(() => { currentSession.current = token; return () => { currentSession.current = undefined } }, [token])
 
   function signOut() {
     currentSession.current = undefined
+    if (onSignOut) { onSignOut(); return }
     setSession(null); setSnapshot(null); setReadError(''); setPassword('')
     setSiteId(''); setLocationId(''); setItemId(''); setSearch(''); setUpdatedAt(null)
     setConnection('Connecting'); setNotice(''); setPostError(''); setQuantity(''); setPosting(false)
@@ -222,8 +223,8 @@ export default function LiveStock() {
   return (
     <main className="live-stock-page">
       <header className="live-header">
-        <div><a className="live-back" href="/">← StockRoom</a><h1>Live stock</h1><p>{session.catalog.company.name} · {session.catalog.staff.name}</p></div>
-        <div className="live-header-actions"><span className={'live-status ' + (connection === 'Live' ? 'live-status-ok' : '')} role="status"><span className="live-dot" />{connection}</span><button className="live-secondary" onClick={signOut}>Sign out</button></div>
+        <div>{!sharedSession && <a className="live-back" href="/">← StockRoom</a>}<h1>Live stock</h1><p>{session.catalog.company.name} · {session.catalog.staff.name}</p></div>
+        <div className="live-header-actions"><span className={'live-status ' + (connection === 'Live' ? 'live-status-ok' : '')} role="status"><span className="live-dot" />{connection}</span>{!sharedSession && <button className="live-secondary" onClick={signOut}>Sign out</button>}</div>
       </header>
       <section className="live-panel live-filters" aria-label="Select stock">
         <label>Site<select value={siteId} disabled={posting} onChange={e => {

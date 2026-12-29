@@ -7,6 +7,8 @@ import countsRouter from './routes/counts.js';
 import offcutsRouter from './routes/offcuts.js';
 import regradesRouter from './routes/regrades.js';
 import liveStockRouter from './routes/liveStock.js';
+import workspaceRouter from './routes/workspace.js';
+import itemImportRouter from './routes/itemImport.js';
 import transfersRouter from './routes/transfers.js';
 
 export const app = express();
@@ -20,6 +22,8 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/live-stock', liveStockRouter);
+app.use('/api/workspace', workspaceRouter);
+app.use('/api/item-import', itemImportRouter);
 app.use('/api', stockLedgerRouter);
 app.use('/api', receivingRouter);
 app.use('/api', countsRouter);

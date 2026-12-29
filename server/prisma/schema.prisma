@@ -101,6 +101,7 @@ model Staff {
   transfersCreated    Transfer[]        @relation("TransferCreatedBy")
   transfersDispatched Transfer[]        @relation("TransferDispatchedBy")
   transfersReceived   Transfer[]        @relation("TransferReceivedBy")
+  transfersClosed     Transfer[]        @relation("TransferClosedBy")
 
   cuttingProfiles      CuttingProfile[]      @relation("CuttingProfileApprover")
   offcutSales          OffcutSale[]          @relation("OffcutSaleActor")
@@ -564,6 +565,15 @@ model Transfer {
   createdAt             DateTime       @default(now()) @map("created_at")
   dispatchedAt          DateTime?      @map("dispatched_at")
   receivedAt            DateTime?      @map("received_at")
+  truckNumber           String?        @map("truck_number")
+  driverName            String?        @map("driver_name")
+  loadedBy              String?        @map("loaded_by")
+  weighbridgeSlip       String?        @map("weighbridge_slip")
+  receiptWeightEvidence String?        @map("receipt_weight_evidence")
+  requiresReview        Boolean        @default(false) @map("requires_review")
+  closedById            String?        @map("closed_by_id")
+  closedAt              DateTime?      @map("closed_at")
+  closureNote           String?        @map("closure_note")
 
   company             Company        @relation(fields: [companyId], references: [id])
   originSite          Site           @relation("TransferOriginSite", fields: [companyId, originSiteId], references: [companyId, id])
@@ -573,6 +583,7 @@ model Transfer {
   createdBy           Staff          @relation("TransferCreatedBy", fields: [companyId, createdById], references: [companyId, id])
   dispatchedBy        Staff?         @relation("TransferDispatchedBy", fields: [companyId, dispatchedById], references: [companyId, id])
   receivedBy          Staff?         @relation("TransferReceivedBy", fields: [companyId, receivedById], references: [companyId, id])
+  closedBy            Staff?         @relation("TransferClosedBy", fields: [companyId, closedById], references: [companyId, id])
   lines               TransferLine[]
 
   @@unique([companyId, id])
@@ -594,6 +605,14 @@ model TransferLine {
   baseUnit         String     @map("base_unit")
   conversionFactor Decimal    @map("conversion_factor") @db.Decimal(24, 12)
   unitConversionId String?    @map("unit_conversion_id")
+  dispatchedPieces Int?       @map("dispatched_pieces")
+  dispatchedWeightKg Decimal? @map("dispatched_weight_kg") @db.Decimal(24, 12)
+  receivedQuantity Decimal?   @map("received_quantity") @db.Decimal(24, 12)
+  receivedBaseQuantity Decimal? @map("received_base_quantity") @db.Decimal(24, 12)
+  receivedPieces   Int?       @map("received_pieces")
+  receivedWeightKg Decimal?   @map("received_weight_kg") @db.Decimal(24, 12)
+  shortageReason   String?    @map("shortage_reason")
+  weightReview     Boolean    @default(false) @map("weight_review")
 
   transfer       Transfer        @relation(fields: [companyId, transferId], references: [companyId, id], onDelete: Cascade)
   itemVariant    ItemVariant     @relation(fields: [companyId, itemVariantId], references: [companyId, id], onDelete: Restrict)

@@ -391,3 +391,61 @@ for (const roleName of ['Accounts', 'Viewer', 'Purchase']) {
     } finally { await f.cleanup(); }
   });
 }
+
+test('regrade workspace selects receipt evidence and requests by assigned site while only administrators receive monetary fields', async () => {
+  const f = await fixture();
+  const foreign = await fixture();
+  try {
+    await opening(f, '60');
+    const costId = await verified(f, '60', '620');
+    const source = await prisma.regradeCostEvidence.findUniqueOrThrow({ where: { id: costId } });
+    const pending = await request(f, payload(costId, '21'));
+    assert.equal(pending.status, 'PENDING_APPROVAL');
+    const posted = await request(f, payload(costId, '2', 'SCRAP'));
+    assert.equal(posted.status, 'POSTED');
+    const unassigned = await prisma.site.create({ data: { companyId: f.companyId, name: 'Unassigned site', code: 'OTHER' } });
+    const otherLocation = await prisma.location.create({ data: { companyId: f.companyId, siteId: unassigned.id, name: 'Other rack', code: 'OTHER' } });
+    const admin = await prisma.staff.findFirstOrThrow({ where: { companyId: f.companyId, employeeCode: 'ADMIN' } });
+    await prisma.staffSite.create({ data: { companyId: f.companyId, staffId: admin.id, siteId: unassigned.id } });
+    assert.equal((await evidence({ ...f, siteId: unassigned.id, locationId: otherLocation.id }, '100', '777')).status, 201);
+    assert.equal((await evidence(foreign, '100', '888')).status, 201);
+    const base = '?siteId=' + f.siteId;
+    function assertRedacted(value: unknown) {
+      const json = JSON.stringify(value);
+      for (const forbidden of ['unitCost', 'sourceReference', 'originalCost', 'requiresAdminApproval', 'fingerprint', source.sourceReference]) assert.ok(!json.includes(forbidden), forbidden);
+    }
+    const list = await get('/workspace/regrade-evidence' + base, f.token);
+    assert.equal(list.status, 200);
+    assert.equal(list.headers.get('cache-control'), 'no-store');
+    const rows = await list.json() as { total: number; rows: { id: string; remainingQuantity: string }[] };
+    assertRedacted(rows);
+    assert.equal(rows.total, 1);
+    assert.equal(rows.rows[0].id, costId);
+    assert.equal(rows.rows[0].remainingQuantity, '58'); // pending is not a reservation
+    const adminList = await get('/workspace/regrade-evidence' + base, f.adminToken);
+    assert.equal(adminList.status, 200);
+    const adminBody = await adminList.json() as { rows: { unitCost: string; sourceReference: string }[] };
+    assert.equal(adminBody.rows[0].unitCost, '620');
+    assert.equal(adminBody.rows[0].sourceReference, source.sourceReference);
+    const register = await get('/workspace/regrade-register' + base, f.token);
+    assert.equal(register.status, 200);
+    const workerRows = await register.json() as { total: number; rows: { status: string }[] };
+    assert.equal(workerRows.total, 2);
+    assertRedacted(workerRows);
+    assert.deepEqual(workerRows.rows.map(r => r.status).sort(), ['PENDING_APPROVAL', 'POSTED']);
+    const adminRegister = await get('/workspace/regrade-register' + base, f.adminToken);
+    const adminRows = await adminRegister.json() as { rows: { id: string; originalCost: string; costEvidence: { unitCost: string } }[] };
+    assert.equal(adminRows.rows.find(r => r.id === posted.id)?.originalCost, '1240');
+    assert.equal(adminRows.rows.find(r => r.id === posted.id)?.costEvidence.unitCost, '620');
+    for (const path of ['regrade-register', 'regrade-evidence']) {
+      for (const id of [foreign.siteId, unassigned.id]) assert.equal((await get('/workspace/' + path + '?siteId=' + id, f.token)).status, 403);
+      assert.equal((await fetch(baseUrl + '/api/workspace/' + path + base)).status, 401);
+      assert.equal((await get('/workspace/' + path + base + '&page=0', f.token)).status, 400);
+    }
+    assert.equal((await approve(f, pending.id)).status, 200);
+    const after = await (await get('/workspace/regrade-evidence' + base, f.token)).json() as { rows: { remainingQuantity: string }[] };
+    assert.equal(after.rows[0].remainingQuantity, '37');
+    await prisma.staff.update({ where: { id: f.workerId }, data: { isActive: false } });
+    assert.equal((await get('/workspace/regrade-evidence' + base, f.token)).status, 403);
+  } finally { await f.cleanup(); await foreign.cleanup(); }
+});
