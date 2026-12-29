@@ -12,10 +12,12 @@ const Counts = lazy(() => import('./workspace/Counts'))
 const Cutting = lazy(() => import('./workspace/Cutting'))
 const Regrading = lazy(() => import('./workspace/Regrading'))
 const ItemImport = lazy(() => import('./workspace/ItemImport'))
+const Transfers = lazy(() => import('./workspace/Transfers'))
 const routes = [
   { path: '/', title: 'Overview', icon: '⌂' },
   { path: '/live-stock', title: 'Live stock', icon: '▤' },
   { path: '/purchase-receiving', title: 'Purchase receiving', icon: '⇄' },
+  { path: '/stock-transfers', title: 'Stock transfers', icon: '↔' },
   { path: '/stock-counts', title: 'Stock counts', icon: '✓' },
   { path: '/cutting-offcuts', title: 'Cutting & offcuts', icon: '✂︎' },
   { path: '/stock-regrading', title: 'Stock regrading', icon: '◫' },
@@ -77,6 +79,7 @@ function Overview({ session, navigate }: { session: Session; navigate: (e: Mouse
   const cards = [
     { path: '/live-stock', title: 'Live stock', icon: '▤', description: 'Search stock by site and item. View real-time balances and recent ledger movements.' },
     { path: '/purchase-receiving', title: 'Purchase receiving', icon: '⇄', description: 'Create purchase orders and record partial or full receipts against ordered quantities.' },
+    { path: '/stock-transfers', title: 'Stock transfers', icon: '↔', description: 'Dispatch stock, track in-transit goods and confirm actual arrivals with discrepancy review.' },
     { path: '/stock-counts', title: 'Stock counts', icon: '✓', description: 'Record physical stock by grade and review discrepancies before adjustments.' },
     { path: '/cutting-offcuts', title: 'Cutting & offcuts', icon: '✂︎', description: 'Cut full pieces, track individual remainders, count and issue usable offcuts.' },
     { path: '/stock-regrading', title: 'Stock regrading', icon: '◫', description: 'Record documented grade changes and review pending approvals.' },
@@ -98,9 +101,6 @@ function Overview({ session, navigate }: { session: Session; navigate: (e: Mouse
     <div className="sw-card-grid">{cards.map(card => <a key={card.path} href={card.path} className="sw-module" onClick={e => navigate(e, card.path)}>
       <span className="sw-module-icon" aria-hidden="true">{card.icon}</span><h3>{card.title}</h3><p>{card.description}</p><strong>Open workspace <span aria-hidden="true">→</span></strong>
     </a>)}</div>
-    <section className="sw-panel sw-remaining">
-      <h2>Other workflows</h2><p>Unfinished transfer workflows still need dedicated frontend screens.</p>
-    </section>
   </div>
 }
 export default function App() {
@@ -138,6 +138,7 @@ export default function App() {
   if (path === '/') content = <Overview session={session} navigate={navigate} />
   else if (path === '/live-stock') content = <LiveStock sharedSession={session} onSignOut={signOut} />
   else if (path === '/purchase-receiving') content = <Receiving session={session} onExpired={expired} />
+  else if (path === '/stock-transfers') content = <Transfers session={session} onExpired={expired} />
   else if (path === '/stock-counts') content = <Counts session={session} onExpired={expired} />
   else if (path === '/cutting-offcuts') content = <Cutting session={session} onExpired={expired} />
   else if (path === '/stock-regrading') content = <Regrading session={session} onExpired={expired} />
