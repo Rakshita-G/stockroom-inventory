@@ -22,6 +22,7 @@ model Company {
   purchaseOrders   PurchaseOrder[]
   purchaseReceipts PurchaseReceipt[]
   importSources    ImportSource[]
+  transfers        Transfer[]
 
   @@map("companies")
 }
@@ -33,12 +34,14 @@ model Site {
   code          String
   isCuttingYard Boolean @default(false) @map("is_cutting_yard")
 
-  company          Company         @relation(fields: [companyId], references: [id])
-  locations        Location[]
-  staffAssignments StaffSite[]
-  stockMovements   StockMovement[]
-  stockCounts      StockCount[]
-  purchaseOrders   PurchaseOrder[]
+  company           Company         @relation(fields: [companyId], references: [id])
+  locations         Location[]
+  staffAssignments  StaffSite[]
+  stockMovements    StockMovement[]
+  stockCounts       StockCount[]
+  purchaseOrders    PurchaseOrder[]
+  outgoingTransfers Transfer[]      @relation("TransferOriginSite")
+  incomingTransfers Transfer[]      @relation("TransferDestinationSite")
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -58,6 +61,8 @@ model Location {
   stockCounts          StockCount[]
   purchaseReceiptLines PurchaseReceiptLine[]
   regradeCostEvidence  RegradeCostEvidence[]
+  outgoingTransfers    Transfer[]            @relation("TransferOriginLocation")
+  incomingTransfers    Transfer[]            @relation("TransferDestinationLocation")
 
   @@unique([companyId, siteId, id])
   @@unique([companyId, siteId, code])
@@ -93,6 +98,9 @@ model Staff {
   stockCountsCreated  StockCount[]      @relation("StockCountActor")
   stockCountsApproved StockCount[]      @relation("StockCountApprover")
   purchaseReceipts    PurchaseReceipt[] @relation("PurchaseReceiptActor")
+  transfersCreated    Transfer[]        @relation("TransferCreatedBy")
+  transfersDispatched Transfer[]        @relation("TransferDispatchedBy")
+  transfersReceived   Transfer[]        @relation("TransferReceivedBy")
 
   cuttingProfiles      CuttingProfile[]      @relation("CuttingProfileApprover")
   offcutSales          OffcutSale[]          @relation("OffcutSaleActor")
@@ -138,6 +146,7 @@ model ItemVariant {
   stockMovements     StockMovement[]
   stockCounts        StockCount[]
   purchaseOrderLines PurchaseOrderLine[]
+  transferLines      TransferLine[]
 
   cuttingProfiles     CuttingProfile[]
   regradeCostEvidence RegradeCostEvidence[]
@@ -165,6 +174,7 @@ model UnitConversion {
   company        Company         @relation(fields: [companyId], references: [id])
   itemVariant    ItemVariant     @relation(fields: [companyId, itemVariantId], references: [companyId, id])
   stockMovements StockMovement[]
+  transferLines  TransferLine[]
 
   @@unique([companyId, itemVariantId, fromUnit, toUnit, effectiveFrom])
   @@unique([companyId, itemVariantId, id])
@@ -531,4 +541,66 @@ model RegradePosting {
 
   @@unique([companyId, requestId], map: "regrade_postings_request_key")
   @@map("regrade_postings")
+}
+
+enum TransferStatus {
+  DRAFT
+  DISPATCHED
+  RECEIVED
+}
+
+model Transfer {
+  id                    String         @id @default(uuid())
+  companyId             String         @map("company_id")
+  originSiteId          String         @map("origin_site_id")
+  originLocationId      String         @map("origin_location_id")
+  destinationSiteId     String         @map("destination_site_id")
+  destinationLocationId String         @map("destination_location_id")
+  createdById           String         @map("created_by_id")
+  dispatchedById        String?        @map("dispatched_by_id")
+  receivedById          String?        @map("received_by_id")
+  status                TransferStatus @default(DRAFT)
+  reference             String?
+  createdAt             DateTime       @default(now()) @map("created_at")
+  dispatchedAt          DateTime?      @map("dispatched_at")
+  receivedAt            DateTime?      @map("received_at")
+
+  company             Company        @relation(fields: [companyId], references: [id])
+  originSite          Site           @relation("TransferOriginSite", fields: [companyId, originSiteId], references: [companyId, id])
+  destinationSite     Site           @relation("TransferDestinationSite", fields: [companyId, destinationSiteId], references: [companyId, id])
+  originLocation      Location       @relation("TransferOriginLocation", fields: [companyId, originSiteId, originLocationId], references: [companyId, siteId, id])
+  destinationLocation Location       @relation("TransferDestinationLocation", fields: [companyId, destinationSiteId, destinationLocationId], references: [companyId, siteId, id])
+  createdBy           Staff          @relation("TransferCreatedBy", fields: [companyId, createdById], references: [companyId, id])
+  dispatchedBy        Staff?         @relation("TransferDispatchedBy", fields: [companyId, dispatchedById], references: [companyId, id])
+  receivedBy          Staff?         @relation("TransferReceivedBy", fields: [companyId, receivedById], references: [companyId, id])
+  lines               TransferLine[]
+
+  @@unique([companyId, id])
+  @@index([companyId, status, createdAt])
+  @@index([companyId, originSiteId, status])
+  @@index([companyId, destinationSiteId, status])
+  @@map("transfers")
+}
+
+model TransferLine {
+  id               String     @id @default(uuid())
+  companyId        String     @map("company_id")
+  transferId       String     @map("transfer_id")
+  itemVariantId    String     @map("item_variant_id")
+  grade            StockGrade @default(GOOD)
+  quantity         Decimal    @db.Decimal(24, 12)
+  unit             String
+  baseQuantity     Decimal    @map("base_quantity") @db.Decimal(24, 12)
+  baseUnit         String     @map("base_unit")
+  conversionFactor Decimal    @map("conversion_factor") @db.Decimal(24, 12)
+  unitConversionId String?    @map("unit_conversion_id")
+
+  transfer       Transfer        @relation(fields: [companyId, transferId], references: [companyId, id], onDelete: Cascade)
+  itemVariant    ItemVariant     @relation(fields: [companyId, itemVariantId], references: [companyId, id], onDelete: Restrict)
+  unitConversion UnitConversion? @relation(fields: [companyId, itemVariantId, unitConversionId], references: [companyId, itemVariantId, id], onDelete: Restrict)
+
+  @@unique([companyId, id])
+  @@unique([companyId, transferId, itemVariantId, grade])
+  @@index([companyId, itemVariantId, grade])
+  @@map("transfer_lines")
 }
