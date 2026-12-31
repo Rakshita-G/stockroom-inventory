@@ -57,6 +57,7 @@ router.post('/stock-movements', async (req, res) => {
     ) {
       return res.status(400).json({
         error: 'Invalid movement type.',
+        allowedTypes: allowedMovementTypes,
       });
     }
 
