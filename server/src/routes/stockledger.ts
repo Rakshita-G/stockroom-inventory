@@ -1,4 +1,3 @@
-
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 
@@ -72,6 +71,17 @@ router.post('/stock-movements', async (req, res) => {
     ) {
       return res.status(400).json({
         error: 'Quantity must be a non-zero decimal with at most 12 decimal places.',
+      });
+    }
+
+    // Validate optional reference field
+    if (
+      reference !== undefined &&
+      reference !== null &&
+      typeof reference !== 'string'
+    ) {
+      return res.status(400).json({
+        error: 'Reference must be a string.',
       });
     }
 
